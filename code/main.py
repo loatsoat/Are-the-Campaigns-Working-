@@ -35,10 +35,17 @@ def plan_case(con, request):
     # is untouched by it, as the contract requires.
     terms = test_feasibility.scan(request)
     feasibility = None
+    allocated = sum(float(a["allocation_usd"]) for a in allocations)
     if terms:
         window, lag = tools.observed_timing(con, delivery_ids, request["secondary_metric"])
-        allocated = sum(float(a["allocation_usd"]) for a in allocations)
         feasibility = test_feasibility.assess(request, terms, allocated, window, lag)
+    else:
+        # Some requests price the test from a signed quote in the spend limits instead,
+        # with its own population and timing rules; those are parsed from ad_limits.
+        slots = test_feasibility.slot_terms(
+            [l["reason"] for l in ad_limits if l.get("reason")], as_of)
+        if slots:
+            feasibility = test_feasibility.assess_slots(request, slots, allocated)
 
     comps = compose.comparisons(con, candidates, allocations, request, as_of, delivery_ids,
                                 feasibility)

@@ -6,6 +6,8 @@ Usage:
 """
 import argparse
 import csv
+import datetime
+import re
 import json
 import os
 import sys
@@ -37,6 +39,98 @@ def _f(value, default=0.0):
         return float(value)
     except (TypeError, ValueError):
         return default
+
+
+# The slot family states its test terms in an ad_limits reason rather than in the request
+# text. The arithmetic is re-derived here from the quote's own words -- deliberately with
+# this module's own regexes, so a parser bug in test_feasibility cannot pass both sides.
+_QUOTE_ROW = re.compile(r"result date by adding full delivery days", re.I)
+_QUOTE_START = re.compile(r"(\d{4}-\d{2}-\d{2})|(?:slot is|Start)\s+([A-Z][a-z]+)\s+(\d{1,2})\b")
+_QUOTE_REVIEW = re.compile(r"[Aa]llow\s+(\w+)\s+(?:more\s+)?days?\s+after delivery")
+_WORDS = {"one": 1, "two": 2, "three": 3, "four": 4, "five": 5,
+          "six": 6, "seven": 7, "eight": 8, "nine": 9, "ten": 10}
+
+
+def _quote_terms(reasons, as_of):
+    """Start date and review days from the authoritative quote, or None if there is none."""
+    row = next((r for r in reasons if _QUOTE_ROW.search(r)), None)
+    if not row:
+        return None
+    review = _QUOTE_REVIEW.search(row)
+    start = _QUOTE_START.search(row)
+    if not (review and start):
+        return None
+    if start.group(1):
+        day = datetime.date(*[int(x) for x in start.group(1).split("-")])
+    else:
+        month = ["january", "february", "march", "april", "may", "june", "july", "august",
+                 "september", "october", "november", "december"].index(start.group(2).lower()) + 1
+        year = int(as_of[:4])
+        day = datetime.date(year, month, int(start.group(3)))
+        if day < datetime.date(*[int(x) for x in as_of.split("-")]):
+            day = datetime.date(year + 1, month, int(start.group(3)))
+    days = _WORDS.get(review.group(1).lower())
+    if days is None:
+        try:
+            days = int(review.group(1))
+        except ValueError:
+            return None
+    return row, day, days
+
+
+def _check_slots(carriers, reasons, request, available, unallocated):
+    """Verdicts for a slot-quote case: arithmetic, each verdict, and the budget invariant."""
+    quote = _quote_terms(reasons, request["as_of"])
+    if quote is None:
+        return ["test cost fields reported for a case whose ad spend limits publish no test quote"]
+    row, start, review_days = quote
+    review = test_feasibility.review_date(request.get("question"), request.get("as_of"))
+    faults = []
+    for c in carriers:
+        options = c.get("slot_options") or []
+        if not options:
+            faults.append("a slot-quote test reports no slot options to justify its cost")
+        for o in options:
+            need, rate = o.get("needed_per_arm"), o.get("delivered_per_arm_per_day")
+            if not (isinstance(need, int) and isinstance(rate, int) and rate > 0):
+                faults.append("slot %r states no usable population or delivery rate" % o.get("slot"))
+                continue
+            want = start + datetime.timedelta(days=-(-need // rate) + review_days)
+            if o.get("result_date") != want.isoformat():
+                faults.append("slot %r reports result_date %s, the quote gives %s"
+                              % (o.get("slot"), o.get("result_date"), want.isoformat()))
+            if o.get("timing_ok") is not (not (review and want > review)):
+                faults.append("slot %r reports timing_ok %r against a %s review"
+                              % (o.get("slot"), o.get("timing_ok"), review))
+            # Either the quote names the total, or it names a per-arm media price and
+            # optionally a one-time fee; re-derive both readings from its own figures.
+            cost = _f(o.get("estimated_cost_usd"), -1)
+            money = [float(x) for x in re.findall(r"\$\s*([\d.]+)", row)]
+            if cost not in money and not any(abs(2 * a + b - cost) < 0.01
+                                             for a in money for b in money + [0.0]):
+                faults.append("slot %r prices at $%g, which the authoritative quote's figures "
+                              "(%s) do not compose" % (o.get("slot"), cost,
+                                                       ", ".join("$%g" % m for m in money)))
+            bookable = (o.get("available_per_arm", -1) >= need and o.get("timing_ok") is True
+                        and cost <= available)
+            if o.get("bookable") is not bookable:
+                faults.append("slot %r reports bookable %r" % (o.get("slot"), o.get("bookable")))
+        if abs(_f(c.get("available_for_test_usd")) - available) > 0.01:
+            faults.append("available_for_test_usd $%g, budget less allocations gives $%g"
+                          % (_f(c.get("available_for_test_usd")), available))
+        chosen = [o for o in options if o.get("bookable")]
+        want = (max(chosen, key=lambda o: (o["needed_per_arm"], -_f(o["estimated_cost_usd"])))["slot"]
+                if chosen else None)
+        if c.get("chosen_slot") != want:
+            faults.append("chosen_slot %r, the largest bookable slot is %r" % (c.get("chosen_slot"), want))
+        if c.get("fits_deadline") is not (c.get("chosen_slot") and True or
+                                          min(options, key=lambda o: _f(o["estimated_cost_usd"]))["timing_ok"]):
+            faults.append("fits_deadline %r does not match the slot it reports on" % c.get("fits_deadline"))
+    if abs(unallocated - available) > 0.01:
+        faults.append("unallocated_budget_usd $%g is not budget less rollout ($%g) -- a test cost "
+                      "appears to have been deducted" % (unallocated, available))
+    return faults
+
 
 
 def evaluate_case(con, request, row, header_ok):
@@ -173,9 +267,14 @@ def evaluate_case(con, request, row, header_ok):
     carriers = [c for c in proposed if "estimated_cost_usd" in c]
     faults = []
     if terms is None:
-        for c in carriers:
-            faults.append("test cost fields reported for a request that publishes no test price")
-        if not faults:
+        if carriers:
+            faults = _check_slots(carriers, [l["reason"] for l in ad_limits if l.get("reason")],
+                                  request, round(budget - total, 2), unallocated)
+            if not faults:
+                result["test_feasibility"] = (
+                    True, "slot result dates, prices and verdicts re-derived from the signed quote "
+                          "in the ad spend limits; unallocated_budget_usd untouched")
+        else:
             result["test_feasibility"] = (True, "no test price published, no feasibility fields expected")
     else:
         expected_cost = round(terms["per_arm_usd"] * terms["arms"] + terms["one_time_fee_usd"], 2)

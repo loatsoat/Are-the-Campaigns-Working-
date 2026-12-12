@@ -110,9 +110,45 @@ def mutate_invented_deadline(rows):
             r["comparisons_json"] = json.dumps(comps)
 
 
+SLOT_CASE = "case_433"  # test terms come from a signed ad_limits quote, not the request text
+
+
+def mutate_superseded_quote(rows):
+    """Book the superseded provisional quote: 28 available per arm at $19.
+
+    Those figures sit in a row the data marks as quoted before the audience roster was
+    deduplicated. Using them makes the blocked standard slot look bookable.
+    """
+    for r in rows:
+        if r["case_id"] == SLOT_CASE:
+            comps = json.loads(r["comparisons_json"])
+            for c in comps:
+                for o in c.get("slot_options") or []:
+                    if o["slot"] == "standard":
+                        o["estimated_cost_usd"] = 19.0
+                        o["available_per_arm"] = 28
+            r["comparisons_json"] = json.dumps(comps)
+
+
+def mutate_slot_result_date(rows):
+    """Shift a slot's result date so the blocked slot reports as on time."""
+    for r in rows:
+        if r["case_id"] == SLOT_CASE:
+            comps = json.loads(r["comparisons_json"])
+            for c in comps:
+                for o in c.get("slot_options") or []:
+                    if o["slot"] == "standard":
+                        o["result_date"] = "2026-02-24"
+                        o["timing_ok"] = True
+            r["comparisons_json"] = json.dumps(comps)
+
+
+
 FULL_CASES = [("test_feasibility", mutate_test_cost),
               ("test_feasibility", mutate_test_cost_deducted),
-              ("test_feasibility", mutate_invented_deadline)]
+              ("test_feasibility", mutate_invented_deadline),
+              ("test_feasibility", mutate_superseded_quote),
+              ("test_feasibility", mutate_slot_result_date)]
 
 CASES = [("budget_balance", mutate_budget),
          ("constraint_compliance", mutate_constraint),
