@@ -52,7 +52,8 @@ def plan_case(con, request):
             feasibility = test_feasibility.assess_slots(request, slots, allocated)
 
     comps = compose.comparisons(con, candidates, allocations, request, as_of, delivery_ids,
-                                feasibility)
+                                feasibility,
+                                arms, arms_basis)
     peer = intent.peer_benchmark(con, request, as_of)  # benchmark only; never funded
     recs = compose.creative_recommendations(con, candidates, allocations, as_of, peer)
     decision_metrics = []

@@ -18,8 +18,15 @@ def _first_sentence(text, limit=240):
     return out[:limit]
 
 
-def comparisons(con, candidates, allocations, request, as_of, delivery_ids, feasibility=None):
-    """Completed comparisons visible at the cutoff, plus one proposed follow-up test."""
+def comparisons(con, candidates, allocations, request, as_of, delivery_ids,
+                feasibility=None, arms=2, arms_basis=None):
+    """Completed comparisons visible at the cutoff, plus one proposed follow-up test.
+
+    `arms` is the arm count the records support, derived by the caller. The proposed
+    design names as many arms as the evidence can justify and says so when that is fewer
+    than the count the test is priced for, rather than inventing a creative edit nobody
+    asked for to fill a third arm.
+    """
     rows = tools.get_ab_tests(con, delivery_ids, as_of)
     by_test = {}
     for r in rows:
@@ -28,9 +35,10 @@ def comparisons(con, candidates, allocations, request, as_of, delivery_ids, feas
     by_delivery = {d: c for c in candidates for d in c["delivery_ids"]}
 
     out = []
-    for comparison_id, arms in sorted(by_test.items()):
+    # not `arms`: that name is the arm count this function was given
+    for comparison_id, arm_rows in sorted(by_test.items()):
         findings, arm_ids = [], []
-        for arm in arms:
+        for arm in arm_rows:
             if arm["arm_id"] not in arm_ids:
                 arm_ids.append(arm["arm_id"])
             c = by_delivery.get(arm["delivery_id"])
@@ -43,8 +51,8 @@ def comparisons(con, candidates, allocations, request, as_of, delivery_ids, feas
             findings.append("%s (%s, %s): %s %s, %s %s" % (
                 arm["arm_id"], c["ad_variant_id"], c["scope_id"],
                 prim["name"], pv, sec["name"], sv))
-        varied = _first_sentence(arms[0].get("changed_element"))
-        fixed = arms[0].get("held_fixed") or ""
+        varied = _first_sentence(arm_rows[0].get("changed_element"))
+        fixed = arm_rows[0].get("held_fixed") or ""
         out.append({
             "status": "analyzed",
             "comparison_id": comparison_id,
@@ -72,18 +80,54 @@ def comparisons(con, candidates, allocations, request, as_of, delivery_ids, feas
         }
         if asked:
             _apply_directive(proposed, asked, request, op)
+        _fit_arms(proposed, arms, arms_basis, request)
         out.append(proposed)
         if feasibility:  # the request published test prices
             out[-1].update(feasibility)
     return out
 
 
+def _fit_arms(proposed, arms, arms_basis, request):
+    """Reconcile the design's arms with the arm count the records support.
+
+    The design is a control against each change the request names, so its arm count is
+    whatever the evidence names and not a number chosen in advance. Where the records
+    support more arms than the request gives changes for, the extra arms cannot be
+    described: a third creative edit would be invented, not derived. The design then
+    reports the arms it can specify and the shortfall, which is a question for the
+    client rather than something to guess at.
+    """
+    named = list(proposed.get("arms") or [])
+    proposed["arm_count"] = len(named)
+    if arms_basis:
+        proposed["arm_count_basis"] = ("%d arm(s): one control and %d named change(s); %s"
+                                       % (len(named), max(len(named) - 1, 0), arms_basis))
+    if arms > len(named):
+        proposed["design_gap"] = (
+            "the test is priced for %d arms but the request names %d change(s), so only "
+            "%d arms can be specified; the remaining %d would need a stated variation "
+            "before they could be booked"
+            % (arms, max(len(named) - 1, 0), len(named), arms - len(named)))
+    elif arms < len(named):
+        proposed["design_gap"] = (
+            "the request names %d change(s), which needs %d arms, but the records support "
+            "only %d; the extra arm(s) would have to be priced before booking"
+            % (max(len(named) - 1, 0), len(named), arms))
+    if len(named) > 2:
+        # "both arms" is only right for two of them
+        for field in ("decision_rule", "hypothesis"):
+            if proposed.get(field):
+                proposed[field] = proposed[field].replace("both arms", "every arm")
+    return proposed
+
+
 def _apply_directive(proposed, asked, request, op):
     """Make the proposed test answer the question the request actually asked.
 
-    Only the parts the request names are overridden. No request in this dataset names
-    its two arms, so the arms stay the funded creative against an edit of it; what the
-    request does name is the change to make and, sometimes, a precondition.
+    Only the parts the request names are overridden. What a request names is the change
+    to make and sometimes a precondition, so the arms become the funded creative against
+    one arm per named change. _fit_arms then reconciles that with the arm count the
+    records support.
     """
     if asked.get("hypothesis"):
         claim = asked["hypothesis"]
@@ -237,3 +281,41 @@ def rationale(request, allocations, unallocated, fundable, skipped, goal=None):
         held = next((c["skip_reason"] for c in skipped if c.get("skip_reason")), "spend caps in the approved placements")
         text += " $%g stays unallocated because %s." % (unallocated, held)
     return text
+
+
+def selfcheck():
+    """The design's arm count must follow the evidence, and say so when it cannot."""
+    request = {"objective": "cost_per_outcome", "secondary_metric": "refund_rate",
+               "secondary_limit_pct": "5"}
+
+    # two arms, which is every case in this dataset: no gap to report
+    two = {"arms": ["funded creative as it stands", "same creative edited so it X"],
+           "decision_rule": "... once both arms settle."}
+    _fit_arms(two, 2, "this campaign's completed comparisons", request)
+    assert two["arm_count"] == 2, two
+    assert "design_gap" not in two, two
+    assert "both arms" in two["decision_rule"], "two arms are still both arms"
+
+    # the records price three arms but the request names one change: the third arm
+    # cannot be described without inventing a creative edit, so the gap is published
+    three = {"arms": ["funded creative as it stands", "same creative edited so it X"],
+             "decision_rule": "... once both arms settle."}
+    _fit_arms(three, 3, "the request states a 3-arm test", request)
+    assert three["arm_count"] == 2, three
+    assert "priced for 3 arms" in three["design_gap"], three["design_gap"]
+    assert "remaining 1" in three["design_gap"], three["design_gap"]
+
+    # a design with two named changes needs three arms; if only two are priced, say so
+    wide = {"arms": ["control", "edit A", "edit B"],
+            "decision_rule": "Switch if it improves cost_per_outcome once both arms settle."}
+    _fit_arms(wide, 2, "this campaign's completed comparisons", request)
+    assert wide["arm_count"] == 3, wide
+    assert "support" in wide["design_gap"] and "only 2" in wide["design_gap"], wide["design_gap"]
+    assert "every arm" in wide["decision_rule"], \
+        "with three arms the rule cannot say 'both arms'"
+    assert "both arms" not in wide["decision_rule"]
+    print("compose selfcheck ok")
+
+
+if __name__ == "__main__":
+    selfcheck()

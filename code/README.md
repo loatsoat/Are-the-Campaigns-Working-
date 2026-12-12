@@ -96,7 +96,9 @@ All 500 scored cases pass all six. The evidence behind every check is rebuilt by
 `evaluation/independent.py`, which queries the SQLite files directly and imports nothing
 from the solution, so a bug in the planner's candidate builder cannot reproduce on both
 sides. `python evaluation/independent.py` runs its own self-check on the visibility,
-restatement and undefined-metric rules.
+restatement and undefined-metric rules. `python compose.py`, `python test_feasibility.py`
+and `python intent.py` each self-check the parsing and reconciliation they are
+responsible for.
 
 Five scripts check the evaluator rather than the plan:
 
@@ -154,7 +156,7 @@ records zero model calls, zero tokens and zero cost, measured rather than estima
 
 Checked rather than asserted: running the command above from a different directory
 produced an `output.csv` byte-identical to the submitted one (SHA-256
-`a49ef2e06eefba2a...`).
+`27fdb17501c119e7...`).
 
 ## Known limits
 
@@ -165,9 +167,13 @@ produced an `output.csv` byte-identical to the submitted one (SHA-256
   in the same case are ignored. A per-arm price is multiplied by an arm count derived
   from the records -- a count the request states, else this campaign's own completed
   comparisons, else the two arms of the proposed design -- and each priced comparison
-  publishes `arm_count` with the `arm_count_basis` that produced it. Every recorded
-  comparison in this dataset runs two arms, so the figure is the same; where it comes
-  from is no longer an assumption.
+  publishes `arm_count` with the `arm_count_basis` that produced it. The proposed design
+  names one arm per change the request states plus a control, so its arm count follows
+  the request rather than a number chosen in advance; where the priced count and the
+  named changes disagree, the design publishes `design_gap` saying which arms cannot be
+  specified and why, instead of inventing a creative edit to fill one. Every recorded
+  comparison in this dataset runs two arms and every request names one change, so no
+  case reports a gap; the reconciliation is checked by `python compose.py`.
 - The evaluator imports nothing from the solution: `evaluation/independent.py` rebuilds
   the evidence from raw SQL, so a bug in the planner's candidate builder cannot pass both
   sides. `evaluation/trace_case.py` is the exception and deliberately so -- it narrates
