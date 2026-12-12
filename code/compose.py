@@ -1,6 +1,7 @@
 """Compose the narrative output columns from the retrieved evidence."""
 import re
 
+import creative_vision
 import tools
 
 
@@ -81,6 +82,7 @@ def creative_recommendations(con, candidates, allocations, as_of):
         if not c or c["ad_variant_id"] in seen:
             continue
         seen.add(c["ad_variant_id"])
+        media = (c["ad"] or {}).get("media_path")
         segs = tools.get_video_segments(con, c["delivery_ids"], as_of)
         if segs:
             worst = max(segs, key=lambda s: (s["playbacks_at_start"] or 0) - (s["playbacks_at_end"] or 0))
@@ -103,7 +105,26 @@ def creative_recommendations(con, candidates, allocations, as_of):
                           % c["primary"]["name"],
                 "source_id": c["ad_variant_id"],
             })
+        _add_visual_evidence(recs[-1], media)
     return recs
+
+
+def _add_visual_evidence(rec, media_path):
+    """Fold what the asset actually shows into the recommendation already made.
+
+    The caption adds to the drop-off or copy reasoning, it never replaces it: the
+    numbers say where attention is lost, the frame says what was on screen there.
+    """
+    cap = creative_vision.caption(media_path)
+    if cap:
+        rec["visual_evidence"] = cap
+        rec["visual_source"] = media_path.split("\n")[0].strip()
+        rec["reason"] = "Visual: %s %s" % (cap, rec["reason"])
+    elif creative_vision.is_video(media_path):
+        rec["visual_evidence"] = creative_vision.UNAVAILABLE_VIDEO
+        rec["visual_source"] = media_path.split("\n")[0].strip()
+    else:
+        rec["visual_evidence"] = "asset unavailable for inspection"
 
 
 def evidence_refs(request, candidates, allocations, skipped, comparisons_out, recs, ad_limits):

@@ -15,6 +15,7 @@ The run is deterministic: no model inference, no network calls, no credentials.
 | `code/metrics.py` | Rebuilds the primary metric (cost per outcome, net value, confirmed outcomes) and the secondary rate from delivery-level records. Restated reports supersede earlier ones rather than being summed twice. |
 | `code/plan.py` | Builds one candidate per (ad, eligible placement) and allocates greedily, best supported option first. |
 | `code/compose.py` | Composes the comparison, creative and evidence columns from the records actually cited. |
+| `code/creative_vision.py` | One caption per still creative asset, written from looking at the file. Read at run time; no vision API is called. |
 | `code/main.py` | Orchestrator. Writes one plan per scored request. |
 
 ### Allocation rules
@@ -29,6 +30,10 @@ The run is deterministic: no model inference, no network calls, no credentials.
   placements that ran on different budgets are compared.
 - Signed contribution per qualifying outcome is read from the request text or from the
   reason on the ad's spend limit when the request publishes one.
+- Creative recommendations cite **what the asset shows** alongside the drop-off window.
+  The caption adds to the numeric reasoning and never replaces it: the segment counts say
+  where attention is lost, the frame says what was on screen there. Assets that could not
+  be inspected say so rather than being guessed at.
 - Where a request publishes a per-arm test price, the proposed comparison carries its
   cost, the budget available after rollout, and whether it fits that budget and any
   stated review date. A test's cost never reduces `unallocated_budget_usd`, which the
@@ -113,8 +118,11 @@ All 16 cases in the two families without a published worked plan (6 inline-contr
   It found one such bug: an unknown outcome count was being carried into the arithmetic
   as zero, publishing a net value of exactly minus the spend for evidence that did not
   exist yet. Fixed at the root, in `metrics.outcome_evidence`.
-- No image or video frame is interpreted visually. Creative recommendations are driven by
-  video segment drop-off counts, ad copy and CTA text.
+- No **video** frame is interpreted visually. Extracting the frame at the drop-off
+  timestamp needs `ffmpeg`, which was not available, so those recommendations rest on
+  segment counts alone and say so. The 32 still assets behind funded ads were each looked
+  at once and captioned; the captions are written descriptions of what is in the frame,
+  not a computation, so a misread asset would ship as a false citation.
 - `fits_deadline` is judged against `decision_deadline`, on the assumption that it is the
   date the test result is needed by. The priced requests refer to a review date without
   stating one, so if that column is the booking deadline instead, those verdicts are
