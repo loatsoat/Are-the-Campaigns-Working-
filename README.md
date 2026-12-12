@@ -29,6 +29,10 @@ The run is deterministic: no model inference, no network calls, no credentials.
   placements that ran on different budgets are compared.
 - Signed contribution per qualifying outcome is read from the request text or from the
   reason on the ad's spend limit when the request publishes one.
+- Where a request publishes a per-arm test price, the proposed comparison carries its
+  cost, the budget available after rollout, and whether it fits that budget and any
+  stated review date. A test's cost never reduces `unallocated_budget_usd`, which the
+  contract computes from the rollout allocations alone.
 - "Full-budget alternative" requests book **at most one** placement, on a projection:
   whole outcomes from historical outcomes per ad dollar, rounded down, less the
   reservation price, and only when that is positive.
@@ -36,7 +40,7 @@ The run is deterministic: no model inference, no network calls, no credentials.
 
 ## Evaluator
 
-`code/evaluation/main.py` runs five checks per case and writes one verdict each:
+`code/evaluation/main.py` runs six checks per case and writes one verdict each:
 
 | Check | Verifies |
 | --- | --- |
@@ -45,11 +49,14 @@ The run is deterministic: no model inference, no network calls, no credentials.
 | `evidence_backing` | every funded placement and reported metric is recomputed from the cited source records |
 | `comparison_validity` | completed comparisons cite recorded comparison and arm IDs visible at the cutoff; proposed tests state what is held fixed and the decision rule |
 | `completeness` | contract columns present, JSON arrays well formed, rationale populated |
+| `test_feasibility` | where the request publishes a per-arm test price, the cost, the budget available after rollout and the budget verdict re-derive from the request text, and no test cost has been deducted from `unallocated_budget_usd` |
 
 Two scripts keep the evaluator honest:
 
-- `code/evaluation/test_checks.py` breaks a submission five ways and asserts that each
-  check fires. Checks that only ever pass their own output prove nothing.
+- `code/evaluation/test_checks.py` breaks a submission seven ways and asserts that the
+  right check fires each time. Checks that only ever pass their own output prove nothing.
+  The two test-cost mutations run against the full submission, because every request that
+  publishes a test price sits outside the sample set.
 - `code/evaluation/compare_samples.py` compares a sample run against the published worked
   plans. It currently reproduces **37/37 plans and 270/270 decision metric values and
   statuses** exactly.
@@ -62,15 +69,15 @@ The input dataset is not published here. Place it at `dataset/` beside `code/`, 
 python code/main.py                      # 500 scored requests -> output.csv
 python code/main.py --sample             # 37 sample requests  -> sample_run.csv
 python code/evaluation/compare_samples.py # sample run vs the published worked plans
-python code/evaluation/main.py           # five evals -> evaluation.md, eval_results.json, validation_report.csv
-python code/evaluation/test_checks.py    # negative tests for the five checks
+python code/evaluation/main.py           # six evals -> evaluation.md, eval_results.json, validation_report.csv
+python code/evaluation/test_checks.py    # negative tests for the six checks
 ```
 
 Requires Python 3 and its standard library only.
 
 ## Status
 
-All 500 scored cases pass all five checks. The full run takes about 0.8 s on one core.
+All 500 scored cases pass all six checks. The full run takes about 0.8 s on one core.
 
 Two cases are fully unallocated by design: one where every variant sits at 93% against a
 `>= 94%` floor, and one where neither reservation pays back its price.
@@ -84,3 +91,7 @@ Two cases are fully unallocated by design: one where every variant sits at 93% a
   check on it.
 - No image or video frame is interpreted visually. Creative recommendations are driven by
   video segment drop-off counts, ad copy and CTA text.
+- `fits_deadline` is judged against `decision_deadline`, on the assumption that it is the
+  date the test result is needed by. The priced requests refer to a review date without
+  stating one, so if that column is the booking deadline instead, those verdicts are
+  measured against the wrong date.

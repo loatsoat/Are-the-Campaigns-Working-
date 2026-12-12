@@ -138,3 +138,35 @@ def get_video_segments(con, delivery_ids, as_of):
     return _q(con, "select * from video_segment_metrics_db.video_segment_metrics where delivery_id in (%s) "
                    "and reported_on<=? order by delivery_id, segment_start_ms" % marks,
               tuple(delivery_ids) + (as_of,))
+
+
+def observed_timing(con, delivery_ids, metric):
+    """Measurement window and reporting lag this campaign actually shows, in days.
+
+    Used to judge whether a proposed test could settle before a review date, instead of
+    assuming a constant. Falls back to dataset-wide medians when the case shows neither.
+    """
+    import datetime
+    import statistics
+
+    if not delivery_ids:
+        return 7, 5
+    marks = ",".join("?" * len(delivery_ids))
+    windows = [r["window_days"] for r in _q(
+        con, "select window_days from secondary_reports_db.secondary_reports "
+             "where delivery_id in (%s) and metric=?" % marks, tuple(delivery_ids) + (metric,))
+        if r["window_days"]]
+    lags = []
+    for r in _q(con, "select dr.delivery_date dd, o.reported_on ro "
+                     "from delivery_report_db.delivery_report dr "
+                     "join outcome_reports_db.outcome_reports o on o.delivery_id=dr.delivery_id "
+                     "where dr.delivery_id in (%s) and o.stage='outcome'" % marks, tuple(delivery_ids)):
+        if r["dd"] and r["ro"]:
+            try:
+                days = (datetime.date.fromisoformat(r["ro"]) - datetime.date.fromisoformat(r["dd"])).days
+            except ValueError:
+                continue
+            if days >= 0:
+                lags.append(days)
+    return (max(windows) if windows else 7,
+            int(statistics.median(lags)) if lags else 5)

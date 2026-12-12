@@ -14,6 +14,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
 import compose
 import plan
+import test_feasibility
 import tools
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -27,7 +28,19 @@ def plan_case(con, request):
     candidates, ad_limits = plan.build_candidates(con, request, scopes, as_of)
     allocations, unallocated, fundable, skipped = plan.allocate(request, candidates)
     delivery_ids = [d for c in candidates for d in c["delivery_ids"]]
-    comps = compose.comparisons(con, candidates, allocations, request, as_of, delivery_ids)
+
+    # Test feasibility, only where the request publishes a per-arm price. The money
+    # available for a test is the budget left after the rollout; unallocated_budget_usd
+    # is untouched by it, as the contract requires.
+    terms = test_feasibility.scan(request)
+    feasibility = None
+    if terms:
+        window, lag = tools.observed_timing(con, delivery_ids, request["secondary_metric"])
+        allocated = sum(float(a["allocation_usd"]) for a in allocations)
+        feasibility = test_feasibility.assess(request, terms, allocated, window, lag)
+
+    comps = compose.comparisons(con, candidates, allocations, request, as_of, delivery_ids,
+                                feasibility)
     recs = compose.creative_recommendations(con, candidates, allocations, as_of)
     decision_metrics = []
     for c in candidates:
@@ -55,6 +68,8 @@ def plan_case(con, request):
         "evidence_refs_json": compose.evidence_refs(request, candidates, allocations, skipped,
                                                     comps, recs, ad_limits),
         "rationale": compose.rationale(request, allocations, unallocated, fundable, skipped),
+        "_feasibility": feasibility,
+        "_terms": terms,
     }
 
 
@@ -69,8 +84,46 @@ def run(requests_csv, out_csv):
         writer.writeheader()
         for row in rows:
             writer.writerow({k: (json.dumps(v, ensure_ascii=False) if k.endswith("_json") else v)
-                             for k, v in row.items()})
+                             for k, v in row.items() if not k.startswith("_")})
+    write_extraction_report(requests, rows, os.path.join(ROOT, "extraction_report.json"))
     return rows
+
+
+def write_extraction_report(requests, rows, path):
+    """Counts and per-case extractions for the requests that publish test prices."""
+    by_case = {r["case_id"]: r for r in rows}
+    priced, dated = [], []
+    cases = {}
+    for request in requests:
+        row = by_case.get(request["case_id"])
+        terms, feasibility = (row or {}).get("_terms"), (row or {}).get("_feasibility")
+        if not terms:
+            continue
+        priced.append(request["case_id"])
+        if "fits_deadline" in (feasibility or {}):
+            dated.append(request["case_id"])
+        cases[request["case_id"]] = {
+            "campaign_id": request["campaign_id"],
+            "budget_usd": float(request["budget_usd"]),
+            "as_of": request["as_of"],
+            "decision_deadline": request["decision_deadline"],
+            "per_arm_usd": terms["per_arm_usd"],
+            "arms": terms["arms"],
+            "one_time_fee_usd": terms["one_time_fee_usd"],
+            "allocated_usd": round(sum(float(a["allocation_usd"]) for a in row["allocations_json"]), 2),
+            "unallocated_budget_usd": row["unallocated_budget_usd"],
+            **{k: v for k, v in feasibility.items()},
+        }
+    report = {
+        "total_requests": len(requests),
+        "total_with_price": len(priced),
+        "total_with_deadline": len(dated),
+        "case_ids": priced,
+        "cases": cases,
+    }
+    with open(path, "w", encoding="utf-8") as fh:
+        json.dump(report, fh, indent=2)
+    return report
 
 
 def main():

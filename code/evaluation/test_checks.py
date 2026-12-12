@@ -23,10 +23,13 @@ def _write(rows, path):
         w.writerows(rows)
 
 
-def _run(path):
+SAMPLE_REQUESTS = os.path.join(ROOT, "dataset", "sample_marketing_requests.csv")
+FULL_REQUESTS = os.path.join(ROOT, "dataset", "marketing_requests.csv")
+
+
+def _run(path, requests=SAMPLE_REQUESTS):
     out = subprocess.run([sys.executable, "-I", os.path.join(HERE, "main.py"),
-                          "--submission", path,
-                          "--requests", os.path.join(ROOT, "dataset", "sample_marketing_requests.csv")],
+                          "--submission", path, "--requests", requests],
                          capture_output=True, text=True, cwd=ROOT)
     assert out.returncode == 0, out.stderr
     return json.loads(out.stdout)["checks"]
@@ -67,6 +70,34 @@ def mutate_completeness(rows):
     rows[0]["rationale"] = ""
 
 
+# The 14 requests that publish a per-arm test price are all outside the sample set,
+# so these two mutations run against the full submission.
+PRICED_CASE = "case_121"  # text fixes the cost at 2 x $27 per arm plus a one-time $6 fee
+
+
+def mutate_test_cost(rows):
+    """Misstate a test cost that the request text pins down exactly."""
+    for r in rows:
+        if r["case_id"] == PRICED_CASE:
+            comps = json.loads(r["comparisons_json"])
+            for c in comps:
+                if "estimated_cost_usd" in c:
+                    c["estimated_cost_usd"] = 12.0
+            r["comparisons_json"] = json.dumps(comps)
+
+
+def mutate_test_cost_deducted(rows):
+    """The failure this check exists for: deduct the test cost from the unallocated budget."""
+    for r in rows:
+        if r["case_id"] == PRICED_CASE:
+            comps = json.loads(r["comparisons_json"])
+            cost = next((c["estimated_cost_usd"] for c in comps if "estimated_cost_usd" in c), 0)
+            r["unallocated_budget_usd"] = str(float(r["unallocated_budget_usd"]) - cost)
+
+
+FULL_CASES = [("test_feasibility", mutate_test_cost),
+              ("test_feasibility", mutate_test_cost_deducted)]
+
 CASES = [("budget_balance", mutate_budget),
          ("constraint_compliance", mutate_constraint),
          ("evidence_backing", mutate_evidence),
@@ -92,10 +123,28 @@ def main():
             failures.append("%s did not fire when violated" % name)
         else:
             print("ok  %-22s fires (%d case(s) failed)" % (name, checks[name]["failed"]))
+
+    full = os.path.join(ROOT, "output.csv")
+    if not os.path.exists(full):
+        failures.append("output.csv missing; run `py -3 code/main.py` to exercise test_feasibility")
+    else:
+        if _run(full, FULL_REQUESTS)["test_feasibility"]["failed"]:
+            failures.append("clean full run already fails test_feasibility")
+        for name, mutate in FULL_CASES:
+            rows = _load(full)
+            mutate(rows)
+            path = os.path.join(SCRATCH, "broken_%s.csv" % mutate.__name__)
+            _write(rows, path)
+            checks = _run(path, FULL_REQUESTS)
+            if checks[name]["failed"] < 1:
+                failures.append("%s did not fire for %s" % (name, mutate.__name__))
+            else:
+                print("ok  %-22s fires on %s (%d case(s) failed)"
+                      % (name, mutate.__name__, checks[name]["failed"]))
     if failures:
         print("\nFAILED:\n  " + "\n  ".join(failures))
         return 1
-    print("\nall %d checks fire on a violation" % len(CASES))
+    print("\nall %d violations fire the right check" % (len(CASES) + len(FULL_CASES)))
     return 0
 
 

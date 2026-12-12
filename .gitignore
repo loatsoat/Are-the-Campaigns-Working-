@@ -13,3 +13,4 @@ log.txt
 __pycache__/
 *.pyc
 code/evaluation/_test_tmp/
+extraction_report.json

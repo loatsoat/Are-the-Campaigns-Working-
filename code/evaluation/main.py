@@ -15,6 +15,7 @@ ROOT = os.path.dirname(os.path.dirname(HERE))
 sys.path.insert(0, os.path.join(ROOT, "code"))
 
 import plan
+import test_feasibility
 import tools
 
 csv.field_size_limit(10 ** 7)
@@ -22,7 +23,7 @@ csv.field_size_limit(10 ** 7)
 COLUMNS = ["case_id", "allocations_json", "unallocated_budget_usd", "decision_metrics_json",
            "creative_recommendations_json", "comparisons_json", "evidence_refs_json", "rationale"]
 CHECKS = ["budget_balance", "constraint_compliance", "evidence_backing",
-          "comparison_validity", "completeness"]
+          "comparison_validity", "completeness", "test_feasibility"]
 
 
 def _f(value, default=0.0):
@@ -157,6 +158,49 @@ def evaluate_case(con, request, row, header_ok):
                                      "%d comparison entr(ies) reference recorded arms or state a decision rule"
                                      % len(comparisons))
 
+    # 6. test feasibility ---------------------------------------------------
+    # Re-derives the test economics from the request text and the plan's own allocations.
+    # The invariant that matters most: a proposed test's cost must never reduce
+    # unallocated_budget_usd, which the contract computes from the rollout alone.
+    terms = test_feasibility.scan(request)
+    proposed = [c for c in comparisons if c.get("status") == "proposed"]
+    carriers = [c for c in proposed if "estimated_cost_usd" in c]
+    faults = []
+    if terms is None:
+        for c in carriers:
+            faults.append("test cost fields reported for a request that publishes no test price")
+        if not faults:
+            result["test_feasibility"] = (True, "no test price published, no feasibility fields expected")
+    else:
+        expected_cost = round(terms["per_arm_usd"] * terms["arms"] + terms["one_time_fee_usd"], 2)
+        expected_available = round(budget - total, 2)
+        if not carriers:
+            faults.append("request publishes a $%g per-arm price but no proposed test reports its cost"
+                          % terms["per_arm_usd"])
+        for c in carriers:
+            if abs(_f(c.get("estimated_cost_usd")) - expected_cost) > 0.01:
+                faults.append("estimated_cost_usd $%g, text gives %d arms x $%g plus $%g = $%g" % (
+                    _f(c.get("estimated_cost_usd")), terms["arms"], terms["per_arm_usd"],
+                    terms["one_time_fee_usd"], expected_cost))
+            if abs(_f(c.get("available_for_test_usd")) - expected_available) > 0.01:
+                faults.append("available_for_test_usd $%g, budget less allocations gives $%g" % (
+                    _f(c.get("available_for_test_usd")), expected_available))
+            if c.get("fits_budget") is not (_f(c.get("available_for_test_usd")) >= _f(c.get("estimated_cost_usd"))):
+                faults.append("fits_budget %r contradicts its own cost and available figures"
+                              % c.get("fits_budget"))
+            if "fits_deadline" in c and not isinstance(c["fits_deadline"], bool):
+                faults.append("fits_deadline is %r, not a verdict" % c["fits_deadline"])
+        # the contract invariant, checked independently of how the plan was composed
+        if abs(unallocated - expected_available) > 0.01:
+            faults.append("unallocated_budget_usd $%g is not budget less rollout ($%g) -- a test cost "
+                          "appears to have been deducted" % (unallocated, expected_available))
+    if "test_feasibility" not in result:
+        result["test_feasibility"] = (not faults, "; ".join(faults[:4]) or
+                                      "test cost $%g and $%g available re-derived from the request text "
+                                      "and the rollout; unallocated_budget_usd untouched"
+                                      % (round(terms["per_arm_usd"] * terms["arms"]
+                                               + terms["one_time_fee_usd"], 2), round(budget - total, 2)))
+
     # 5. completeness -------------------------------------------------------
     missing = [c for c in COLUMNS if c not in row]
     for name, value in (("allocations_json", allocations), ("decision_metrics_json", metrics_out),
@@ -241,11 +285,12 @@ def write_markdown(summary, verdicts):
             "evidence_backing": "every funded placement and reported metric is recomputed from the cited source records",
             "comparison_validity": "completed comparisons cite recorded comparison and arm IDs visible at the cutoff; proposed tests state what is held fixed and the decision rule",
             "completeness": "contract columns present, JSON arrays well formed, rationale populated",
+            "test_feasibility": "where the request publishes a per-arm test price, the cost, the budget available after rollout and the budget verdict re-derive from the request text, and no test cost has been deducted from unallocated_budget_usd",
         }
         for c in CHECKS:
             s = summary["checks"][c]
             fh.write("| `%s` | %s | %d | %d |\n" % (c, descriptions[c], s["passed"], s["failed"]))
-        fh.write("\n**%d of %d cases pass all five checks.**\n\n## Verdict by case\n\n"
+        fh.write("\n**%d of %d cases pass all six checks.**\n\n## Verdict by case\n\n"
                  % (summary["cases_passing_all_checks"], summary["cases_evaluated"]))
         fh.write("| case_id | campaign_id | verdict | notes |\n| --- | --- | --- | --- |\n")
         for v in verdicts:

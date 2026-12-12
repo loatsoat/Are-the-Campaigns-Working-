@@ -16,7 +16,7 @@ def _first_sentence(text, limit=240):
     return out[:limit]
 
 
-def comparisons(con, candidates, allocations, request, as_of, delivery_ids):
+def comparisons(con, candidates, allocations, request, as_of, delivery_ids, feasibility=None):
     """Completed comparisons visible at the cutoff, plus one proposed follow-up test."""
     rows = tools.get_ab_tests(con, delivery_ids, as_of)
     by_test = {}
@@ -67,6 +67,8 @@ def comparisons(con, candidates, allocations, request, as_of, delivery_ids):
             "decision_rule": "Switch if the edit improves %s against the funded placement and %s stays %s %s%% once both arms settle." % (
                 request["objective"], request["secondary_metric"], op, request["secondary_limit_pct"]),
         })
+        if feasibility:  # the request published test prices
+            out[-1].update(feasibility)
     return out
 
 

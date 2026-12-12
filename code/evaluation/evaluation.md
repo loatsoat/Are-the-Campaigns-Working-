@@ -11,8 +11,9 @@ Evaluator: `code/evaluation/main.py`, run against `output.csv` for all 500 score
 | `evidence_backing` | every funded placement and reported metric is recomputed from the cited source records | 500 | 0 |
 | `comparison_validity` | completed comparisons cite recorded comparison and arm IDs visible at the cutoff; proposed tests state what is held fixed and the decision rule | 500 | 0 |
 | `completeness` | contract columns present, JSON arrays well formed, rationale populated | 500 | 0 |
+| `test_feasibility` | where the request publishes a per-arm test price, the cost, the budget available after rollout and the budget verdict re-derive from the request text, and no test cost has been deducted from unallocated_budget_usd | 500 | 0 |
 
-**500 of 500 cases pass all five checks.**
+**500 of 500 cases pass all six checks.**
 
 ## Verdict by case
 
