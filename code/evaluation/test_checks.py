@@ -144,6 +144,24 @@ def mutate_slot_result_date(rows):
 
 
 
+def mutate_plausible_price(rows):
+    """A price that composes from the quote's figures but is not the price it states.
+
+    case_433's standard slot is quoted at $28 total for both arms. $44 is twice the
+    accelerated slot's $22, which the earlier loose check accepted as "composes from the
+    row's own numbers". The tightened check reads the phrasing instead of the digits.
+    """
+    for r in rows:
+        if r["case_id"] == SLOT_CASE:
+            comps = json.loads(r["comparisons_json"])
+            for c in comps:
+                for o in c.get("slot_options") or []:
+                    if o["slot"] == "standard":
+                        o["estimated_cost_usd"] = 44.0
+            r["comparisons_json"] = json.dumps(comps)
+
+
+
 PENDING_CASE = "case_227"  # ad_123's outcome report is neither settled nor restated by the cutoff
 
 
@@ -170,6 +188,7 @@ FULL_CASES = [("test_feasibility", mutate_test_cost),
               ("test_feasibility", mutate_invented_deadline),
               ("test_feasibility", mutate_superseded_quote),
               ("test_feasibility", mutate_slot_result_date),
+              ("test_feasibility", mutate_plausible_price),
               ("evidence_backing", mutate_pending_zero)]
 
 CASES = [("budget_balance", mutate_budget),

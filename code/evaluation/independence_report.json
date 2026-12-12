@@ -29,5 +29,6 @@
       ],
       "why_kept": "it is a narrator, not a check: its stated purpose is to describe the real pipeline and halt when its narration disagrees with what the allocator produced. Pointing it at a second implementation would make it describe code that does not run."
     }
-  ]
+  ],
+  "cost_composition_check": "tightened: the expected price is derived from the quote's phrasing -- a named slot's stated total, or a per-arm media floor doubled plus a setup fee that is either stated once or explicitly ruled out -- and compared within 0.005. A figure that merely combines from the row's digits is now a fault; mutate_plausible_price pins it."
 }

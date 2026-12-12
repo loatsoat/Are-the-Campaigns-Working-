@@ -24,6 +24,8 @@ ROOT = os.path.dirname(independent.DATA)
 
 csv.field_size_limit(10 ** 7)
 
+TOL = 0.005  # float comparison tolerance
+
 COLUMNS = ["case_id", "allocations_json", "unallocated_budget_usd", "decision_metrics_json",
            "creative_recommendations_json", "comparisons_json", "evidence_refs_json", "rationale"]
 CHECKS = ["budget_balance", "constraint_compliance", "evidence_backing",
@@ -43,6 +45,12 @@ def _f(value, default=0.0):
 _QUOTE_ROW = re.compile(r"result date by adding full delivery days", re.I)
 _QUOTE_START = re.compile(r"(\d{4}-\d{2}-\d{2})|(?:slot is|Start)\s+([A-Z][a-z]+)\s+(\d{1,2})\b")
 _QUOTE_REVIEW = re.compile(r"[Aa]llow\s+(\w+)\s+(?:more\s+)?days?\s+after delivery")
+# Prices come in two shapes and only two: a named slot quoted as a total for both arms,
+# or a per-arm media floor that doubles, with a setup fee stated once or ruled out.
+_QUOTE_TOTAL = re.compile(r"(\w+) costs \$\s*([\d.]+)\s*total", re.I)
+_QUOTE_PER_ARM = re.compile(r"\$\s*([\d.]+)\s*(?:for each|per)\s+arm", re.I)
+_QUOTE_SETUP = re.compile(r"setup (?:is|charge of)\s*\$\s*([\d.]+)\s*once", re.I)
+_QUOTE_NO_SETUP = re.compile(r"no setup charge", re.I)
 _WORDS = {"one": 1, "two": 2, "three": 3, "four": 4, "five": 5,
           "six": 6, "seven": 7, "eight": 8, "nine": 9, "ten": 10}
 
@@ -74,12 +82,37 @@ def _quote_terms(reasons, as_of):
     return row, day, days
 
 
+def _quote_prices(row):
+    """{slot name: the only price the quote's own words allow}, or None if it states none.
+
+    This is exact arithmetic, not a plausibility test: a figure that merely happens to
+    combine from the numbers in the row is wrong if the row's phrasing does not build it
+    that way.
+    """
+    totals = {name.lower(): float(amount) for name, amount in _QUOTE_TOTAL.findall(row)}
+    if totals:
+        return totals
+    media = _QUOTE_PER_ARM.search(row)
+    if not media:
+        return None
+    setup = _QUOTE_SETUP.search(row)
+    if setup:
+        fee = float(setup.group(1))
+    elif _QUOTE_NO_SETUP.search(row):
+        fee = 0.0
+    else:
+        return None  # a per-arm floor with the fee neither stated nor ruled out
+    return {"signed quote": round(float(media.group(1)) * 2 + fee, 2)}
+
+
+
 def _check_slots(carriers, reasons, request, available, unallocated):
     """Verdicts for a slot-quote case: arithmetic, each verdict, and the budget invariant."""
     quote = _quote_terms(reasons, request["as_of"])
     if quote is None:
         return ["test cost fields reported for a case whose ad spend limits publish no test quote"]
     row, start, review_days = quote
+    prices = _quote_prices(row)
     review = independent.review_date(request.get("question"), request.get("as_of"))
     faults = []
     for c in carriers:
@@ -98,15 +131,16 @@ def _check_slots(carriers, reasons, request, available, unallocated):
             if o.get("timing_ok") is not (not (review and want > review)):
                 faults.append("slot %r reports timing_ok %r against a %s review"
                               % (o.get("slot"), o.get("timing_ok"), review))
-            # Either the quote names the total, or it names a per-arm media price and
-            # optionally a one-time fee; re-derive both readings from its own figures.
             cost = _f(o.get("estimated_cost_usd"), -1)
-            money = [float(x) for x in re.findall(r"\$\s*([\d.]+)", row)]
-            if cost not in money and not any(abs(2 * a + b - cost) < 0.01
-                                             for a in money for b in money + [0.0]):
-                faults.append("slot %r prices at $%g, which the authoritative quote's figures "
-                              "(%s) do not compose" % (o.get("slot"), cost,
-                                                       ", ".join("$%g" % m for m in money)))
+            if prices is None:
+                faults.append("slot %r reports a price but the authoritative quote states "
+                              "none in a form that can be re-derived" % o.get("slot"))
+            elif o.get("slot") not in prices:
+                faults.append("slot %r is not a slot the authoritative quote prices (it prices "
+                              "%s)" % (o.get("slot"), ", ".join(sorted(prices))))
+            elif abs(cost - prices[o["slot"]]) > TOL:
+                faults.append("slot %r prices at $%g, the quote gives $%g"
+                              % (o["slot"], cost, prices[o["slot"]]))
             bookable = (o.get("available_per_arm", -1) >= need and o.get("timing_ok") is True
                         and cost <= available)
             if o.get("bookable") is not bookable:

@@ -84,7 +84,7 @@ Three scripts check the evaluator rather than the plan:
   declines to recompute 20 reservation projections rather than re-derive the agent's own
   assumption and call that agreement. It found one real bug this way: an unknown outcome
   count was being carried into the arithmetic as zero.
-- `python evaluation/test_checks.py` corrupts a submission eleven ways and asserts the
+- `python evaluation/test_checks.py` corrupts a submission twelve ways and asserts the
   right check fires each time. A check that only ever sees passing input proves nothing.
 
 `python evaluation/trace_case.py case_36 case_59` prints a hand-verifiable trace of any
