@@ -23,8 +23,19 @@ import sqlite3
 import sys
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-ROOT = os.path.dirname(os.path.dirname(HERE))
-DATA = os.path.join(ROOT, "dataset")
+
+
+def _find_dataset():
+    """Deliberately duplicated from tools.py: this file imports nothing from the planner."""
+    for base in (os.path.dirname(os.path.dirname(HERE)), os.path.dirname(HERE), os.getcwd()):
+        found = os.path.join(base, "dataset")
+        if os.path.isdir(found):
+            return found
+    return os.path.join(os.path.dirname(os.path.dirname(HERE)), "dataset")
+
+
+DATA = _find_dataset()
+ROOT = os.path.dirname(DATA)
 TOL = 0.01
 
 # Contribution per qualifying unit, parsed here independently of the planner.

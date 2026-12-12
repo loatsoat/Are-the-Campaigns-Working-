@@ -11,12 +11,18 @@ import os
 import sys
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-ROOT = os.path.dirname(os.path.dirname(HERE))
-sys.path.insert(0, os.path.join(ROOT, "code"))
+# the modules sit in code/ in the repository and beside this folder in the archive
+for _candidate in (os.path.join(os.path.dirname(os.path.dirname(HERE)), "code"),
+                   os.path.dirname(HERE)):
+    if os.path.isfile(os.path.join(_candidate, "tools.py")):
+        sys.path.insert(0, _candidate)
+        break
 
 import plan
 import test_feasibility
 import tools
+
+ROOT = tools.ROOT
 
 csv.field_size_limit(10 ** 7)
 

@@ -5,7 +5,10 @@ import os
 import sys
 
 csv.field_size_limit(10 ** 7)
-ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+_HERE = os.path.dirname(os.path.abspath(__file__))
+ROOT = next((b for b in (os.path.dirname(os.path.dirname(_HERE)), os.path.dirname(_HERE))
+             if os.path.isdir(os.path.join(b, "dataset"))),
+            os.path.dirname(os.path.dirname(_HERE)))
 
 
 def _rows(path):
