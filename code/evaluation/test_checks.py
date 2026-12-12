@@ -95,8 +95,24 @@ def mutate_test_cost_deducted(rows):
             r["unallocated_budget_usd"] = str(float(r["unallocated_budget_usd"]) - cost)
 
 
+def mutate_invented_deadline(rows):
+    """Assert a timing verdict where the request names no review date to judge it by.
+
+    This is the bug the review-date fix removed: decision_deadline was treated as the
+    date the test must report by, turning "unknown" into a confident false.
+    """
+    for r in rows:
+        if r["case_id"] == PRICED_CASE:
+            comps = json.loads(r["comparisons_json"])
+            for c in comps:
+                if "fits_deadline" in c:
+                    c["fits_deadline"] = False
+            r["comparisons_json"] = json.dumps(comps)
+
+
 FULL_CASES = [("test_feasibility", mutate_test_cost),
-              ("test_feasibility", mutate_test_cost_deducted)]
+              ("test_feasibility", mutate_test_cost_deducted),
+              ("test_feasibility", mutate_invented_deadline)]
 
 CASES = [("budget_balance", mutate_budget),
          ("constraint_compliance", mutate_constraint),

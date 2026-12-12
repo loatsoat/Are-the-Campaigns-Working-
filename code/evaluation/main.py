@@ -188,8 +188,16 @@ def evaluate_case(con, request, row, header_ok):
             if c.get("fits_budget") is not (_f(c.get("available_for_test_usd")) >= _f(c.get("estimated_cost_usd"))):
                 faults.append("fits_budget %r contradicts its own cost and available figures"
                               % c.get("fits_budget"))
-            if "fits_deadline" in c and not isinstance(c["fits_deadline"], bool):
-                faults.append("fits_deadline is %r, not a verdict" % c["fits_deadline"])
+            # null is a legitimate verdict: it means the request names no review date.
+            # Re-derive which of the two it should be rather than trusting the planner.
+            stated = test_feasibility.review_date(request.get("question"), request.get("as_of"))
+            got = c.get("fits_deadline")
+            if stated is None and got is not None:
+                faults.append("fits_deadline is %r but the request states no review date to "
+                              "time the test against" % got)
+            elif stated is not None and not isinstance(got, bool):
+                faults.append("fits_deadline is %r though the request states a review date of %s"
+                              % (got, stated.isoformat()))
         # the contract invariant, checked independently of how the plan was composed
         if abs(unallocated - expected_available) > 0.01:
             faults.append("unallocated_budget_usd $%g is not budget less rollout ($%g) -- a test cost "
