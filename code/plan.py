@@ -152,9 +152,9 @@ def allocate(request, candidates):
             reason = "%s is %.2f%%, outside the %s %.1f%% limit" % (
                 c["secondary"]["name"], c["secondary"]["value"],
                 c["secondary"]["operator"], c["secondary"]["limit"])
-        elif c["outcomes"] < min_outcomes:
-            reason = "only %d confirmed outcomes, below the %d required before funding" % (
-                c["outcomes"], min_outcomes)
+        elif (c["outcomes"] or 0) < min_outcomes:
+            reason = "only %s confirmed outcomes, below the %d required before funding" % (
+                0 if c["outcomes"] is None else c["outcomes"], min_outcomes)
         elif c["ad_cap_usd"] is not None and c["ad_cap_usd"] <= 0:
             reason = "no remaining spend capacity for this variant in this placement"
         (skipped if reason else fundable).append(

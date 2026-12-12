@@ -14,3 +14,4 @@ __pycache__/
 *.pyc
 code/evaluation/_test_tmp/
 extraction_report.json
+mismatch_report.json
