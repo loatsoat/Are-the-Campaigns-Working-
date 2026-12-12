@@ -16,6 +16,7 @@ The run is deterministic: no model inference, no network calls, no credentials.
 | `code/plan.py` | Builds one candidate per (ad, eligible placement) and allocates greedily, best supported option first. |
 | `code/compose.py` | Composes the comparison, creative and evidence columns from the records actually cited. |
 | `code/creative_vision.py` | One caption per still creative asset, written from looking at the file. Read at run time; no vision API is called. |
+| `code/intent.py` | What the request asked for: the test directive in its own words, the brief's stated goal, and peer campaigns as benchmarks. |
 | `code/main.py` | Orchestrator. Writes one plan per scored request. |
 
 ### Allocation rules
@@ -30,6 +31,18 @@ The run is deterministic: no model inference, no network calls, no credentials.
   placements that ran on different budgets are compared.
 - Signed contribution per qualifying outcome is read from the request text or from the
   reason on the ad's spend limit when the request publishes one.
+- A proposed test states the **hypothesis the request named**, in the request's own
+  words, and keeps the generic template where none is named. No request names its two
+  arms, so the arms are the funded creative against an edit of it rather than an invented
+  pair.
+- Test timing is judged against a **review date the request actually names**. Where none
+  is named `fits_deadline` is `null`, not `false`: `decision_deadline` is when the funding
+  call is due, not when the test must report. Three requests name a review date that falls
+  after `decision_deadline`, which is how the two were told apart.
+- Peer ads are **benchmarks, never candidates**. Every peer delivery lands outside the
+  case scopes, so a peer cannot be funded by construction; where one is measurable on the
+  client's own qualifying outcome it is cited beside the recommendation.
+- The rationale opens on the **campaign brief's stated goal**, in the client's own words.
 - Creative recommendations cite **what the asset shows** alongside the drop-off window.
   The caption adds to the numeric reasoning and never replaces it: the segment counts say
   where attention is lost, the frame says what was on screen there. Assets that could not
@@ -99,7 +112,8 @@ Requires Python 3 and its standard library only.
 ## Status
 
 All 500 scored cases pass all six checks, and an independent recomputation from the raw
-tables agrees with every published metric it can derive. The full run takes about 0.8 s on
+tables agrees with every published metric it can derive. Eight deliberate mutations each
+fire the check they should. The full run takes about 0.8 s on
 one core.
 
 Two cases are fully unallocated by design: one where every variant sits at 93% against a
@@ -123,7 +137,11 @@ All 16 cases in the two families without a published worked plan (6 inline-contr
   segment counts alone and say so. The 32 still assets behind funded ads were each looked
   at once and captioned; the captions are written descriptions of what is in the frame,
   not a computation, so a misread asset would ship as a false citation.
-- `fits_deadline` is judged against `decision_deadline`, on the assumption that it is the
-  date the test result is needed by. The priced requests refer to a review date without
-  stating one, so if that column is the booking deadline instead, those verdicts are
-  measured against the wrong date.
+- Five requests (`case_50`, `case_138`, `case_426`, `case_433`, `case_459`) carry their
+  test terms in `ad_limits.reason` rather than in the question text, two of them with a
+  choice between mutually exclusive slots. The price scan keys on the question text, so
+  it finds none of them. This is a known gap, not a wrong answer.
+- Nothing re-runs `trace_case.py` or `eval_independent.py` as a gate, so a change to
+  `plan.py` could make this file's claims stale without failing anything.
+- Generated prose has no automated check. Two grammar defects reached `output.csv` and
+  were caught only by reading it; no test here reads English.
