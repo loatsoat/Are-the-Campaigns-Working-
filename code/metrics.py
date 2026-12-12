@@ -1,0 +1,94 @@
+"""Primary and secondary metric reconstruction from delivery-level records."""
+import tools
+
+OUTCOME_STAGE = "outcome"
+
+
+def _num(value):
+    try:
+        return float(value)
+    except (TypeError, ValueError):
+        return None
+
+
+def primary_metric(objective, spend, outcomes, outcome_value_usd, incentive_cost_usd):
+    """Return (name, value, unit) for the client's metric to optimise.
+
+    cost_per_outcome is undefined with zero confirmed outcomes, so it returns None
+    rather than a guessed number.
+    """
+    if objective == "cost_per_outcome":
+        return "cost_per_outcome", (round(spend / outcomes, 2) if outcomes else None), "USD"
+    if objective == "max_confirmed_outcomes":
+        return "confirmed_outcomes", float(outcomes), "count"
+    if objective == "net_value":
+        value = _num(outcome_value_usd)
+        incentive = _num(incentive_cost_usd) or 0.0
+        if value is None:
+            return "net_value", None, "USD"
+        return "net_value", round(outcomes * (value - incentive) - spend, 2), "USD"
+    raise ValueError("unknown objective %r" % objective)
+
+
+def better(objective, a, b):
+    """True when a is a better primary value than b."""
+    if a is None:
+        return False
+    if b is None:
+        return True
+    return a < b if objective == "cost_per_outcome" else a > b
+
+
+def outcome_evidence(reports, success_event, as_of):
+    """Confirmed count for the client's qualifying outcome, plus the reports behind it.
+
+    Returns (count, status, report_ids). Later reports for the same delivery supersede
+    earlier ones, so a restated figure is not double counted.
+    """
+    latest, pending = {}, False
+    for r in reports:
+        if r["stage"] != OUTCOME_STAGE or r["event"] != success_event:
+            continue
+        if not tools.visible(r["reported_on"], r["settles_on"], as_of):
+            if r["reported_on"] and r["reported_on"] <= as_of:
+                pending = True  # reported but not settled at the cutoff
+            continue
+        key = r["delivery_id"]
+        prev = latest.get(key)
+        if prev is None or (r["reported_on"], r["report_id"]) >= (prev["reported_on"], prev["report_id"]):
+            latest[key] = r
+    usable = [r for r in latest.values() if r["count"] is not None]
+    if not usable:
+        return 0, ("pending" if pending else "unavailable"), []
+    return (sum(r["count"] for r in usable),
+            ("partial_window" if pending else "confirmed"),
+            [r["report_id"] for r in usable])
+
+
+def secondary_evidence(reports, metric, operator, limit_pct, as_of):
+    """Rate in percent for the client's protected metric, with its limit check."""
+    latest, pending = {}, False
+    for r in reports:
+        if r["metric"] != metric:
+            continue
+        if not tools.visible(r["reported_on"], r["settles_on"], as_of):
+            if r["reported_on"] and r["reported_on"] <= as_of:
+                pending = True
+            continue
+        key = r["delivery_id"]
+        prev = latest.get(key)
+        if prev is None or (r["reported_on"], r["report_id"]) >= (prev["reported_on"], prev["report_id"]):
+            latest[key] = r
+    usable = [r for r in latest.values() if r["numerator"] is not None and r["denominator"]]
+    if not usable:
+        return {"name": metric, "value": None, "unit": "percent",
+                "status": "pending" if (pending or latest) else "unavailable",
+                "operator": operator, "limit": limit_pct, "meets_limit": None}, []
+    num = sum(r["numerator"] for r in usable)
+    den = sum(r["denominator"] for r in usable)
+    value = round(num * 100.0 / den, 2)
+    meets = value <= limit_pct if operator == "<=" else value >= limit_pct
+    return {"name": metric, "value": value, "unit": "percent",
+            "status": "partial_window" if pending else "confirmed",
+            "operator": operator, "limit": limit_pct, "meets_limit": meets,
+            "numerator": num, "denominator": den}, [r["report_id"] for r in usable]

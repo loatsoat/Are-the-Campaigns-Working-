@@ -1,0 +1,15 @@
+# Challenge inputs are not redistributed here
+dataset/
+
+# Generated run artifacts
+output.csv
+sample_run.csv
+eval_results.json
+validation_report.csv
+code.zip
+log.txt
+
+# Python
+__pycache__/
+*.pyc
+code/evaluation/_test_tmp/

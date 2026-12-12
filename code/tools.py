@@ -1,0 +1,140 @@
+"""Retrieval tools over the kickoff dataset.
+
+Every tool is read-only and returns plain dicts, so the planner and the
+evaluator see exactly the same records.
+"""
+import os
+import sqlite3
+
+DATASET = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "dataset")
+
+_DBS = ["case_scopes", "delivery_report", "outcome_reports", "secondary_reports",
+        "ads", "ad_limits", "ab_tests", "video_segment_metrics"]
+
+
+def connect(dataset=DATASET):
+    con = sqlite3.connect(":memory:")
+    for name in _DBS:
+        con.execute("attach database ? as %s_db" % name, (os.path.join(dataset, name + ".sqlite"),))
+    con.row_factory = sqlite3.Row
+    return con
+
+
+def _q(con, sql, params=()):
+    return [dict(r) for r in con.execute(sql, params)]
+
+
+def visible(reported_on, settles_on, as_of):
+    """A record counts as settled evidence only once reported and settled by the cutoff."""
+    if not reported_on or reported_on > as_of:
+        return False
+    return not settles_on or settles_on <= as_of
+
+
+# -- tools ------------------------------------------------------------------
+
+def get_campaign_brief(campaign_id, dataset=DATASET):
+    """The client brief: goal, audience, qualifying outcome, budget, deadline."""
+    ads = _BRIEF_INDEX.get(campaign_id)
+    if ads is None:
+        return None
+    path = os.path.join(dataset, "campaign_briefs", ads + ".md")
+    with open(path, encoding="utf-8") as fh:
+        return {"campaign_id": campaign_id, "brief_id": ads, "text": fh.read()}
+
+
+_BRIEF_INDEX = {}
+
+
+def build_brief_index(con, dataset=DATASET):
+    """Map campaign_id -> brief filename by matching the campaign's brand."""
+    names = [f[:-3] for f in os.listdir(os.path.join(dataset, "campaign_briefs")) if f.endswith(".md")]
+    norm = {}
+    for n in names:
+        norm[n.replace("-", "").replace("_", "").lower()] = n
+    for row in _q(con, "select distinct campaign_id, brand from ads_db.ads where ad_source='campaign'"):
+        low = (row["brand"] or "").lower()
+        # "&" is spelled out in some brief names (barnes-and-noble) and dropped in others (att)
+        keys = ["".join(ch for ch in low.replace("&", sub) if ch.isalnum()) for sub in ("and", "")]
+        hit = next((norm[k] for k in keys if k in norm), None)
+        if hit is None:
+            cands = {v for k, v in norm.items() for key in keys if key and (key.startswith(k) or k.startswith(key))}
+            hit = cands.pop() if len(cands) == 1 else None
+        if hit:
+            _BRIEF_INDEX[row["campaign_id"]] = hit
+    return dict(_BRIEF_INDEX)
+
+
+def get_case_scopes(con, case_id):
+    """Markets, audiences and placements approved for this case, with spend limits."""
+    return _q(con, "select * from case_scopes_db.case_scopes where case_id=? order by scope_id", (case_id,))
+
+
+def get_ads(con, campaign_id):
+    """The client's own ad variants for this campaign."""
+    return _q(con, "select * from ads_db.ads where campaign_id=? order by ad_id", (campaign_id,))
+
+
+def get_peer_ads(con, campaign_id):
+    """Peer/competitor creatives referenced alongside this campaign."""
+    return _q(con, "select * from ads_db.ads where campaign_id=? and ad_source!='campaign' order by ad_id",
+              (campaign_id,))
+
+
+def get_deliveries(con, scope_ids, as_of):
+    """Delivery records in the given scopes that had run by the cutoff."""
+    if not scope_ids:
+        return []
+    marks = ",".join("?" * len(scope_ids))
+    return _q(con, "select * from delivery_report_db.delivery_report where scope_id in (%s) "
+                   "and delivery_date<=? order by delivery_id" % marks, tuple(scope_ids) + (as_of,))
+
+
+def get_outcome_reports(con, delivery_ids):
+    if not delivery_ids:
+        return []
+    marks = ",".join("?" * len(delivery_ids))
+    return _q(con, "select * from outcome_reports_db.outcome_reports where delivery_id in (%s) "
+                   "order by report_id" % marks, tuple(delivery_ids))
+
+
+def get_secondary_reports(con, delivery_ids):
+    if not delivery_ids:
+        return []
+    marks = ",".join("?" * len(delivery_ids))
+    return _q(con, "select * from secondary_reports_db.secondary_reports where delivery_id in (%s) "
+                   "order by report_id" % marks, tuple(delivery_ids))
+
+
+def get_ad_limits(con, scope_ids, as_of):
+    """Ad-and-placement spend caps in force at the cutoff."""
+    if not scope_ids:
+        return []
+    marks = ",".join("?" * len(scope_ids))
+    return _q(con, "select * from ad_limits_db.ad_limits where scope_id in (%s) and effective_on<=? "
+                   "and reported_on<=? order by limit_id" % marks, tuple(scope_ids) + (as_of, as_of))
+
+
+def get_ab_tests(con, delivery_ids, as_of):
+    """Completed comparisons whose arms touch these deliveries and that had reported by the cutoff."""
+    if not delivery_ids:
+        return []
+    marks = ",".join("?" * len(delivery_ids))
+    ids = [r["comparison_id"] for r in _q(
+        con, "select distinct comparison_id from ab_tests_db.ab_tests where delivery_id in (%s) "
+             "and reported_on<=?" % marks, tuple(delivery_ids) + (as_of,))]
+    if not ids:
+        return []
+    marks2 = ",".join("?" * len(ids))
+    return _q(con, "select * from ab_tests_db.ab_tests where comparison_id in (%s) "
+                   "order by comparison_id, arm_id" % marks2, tuple(ids))
+
+
+def get_video_segments(con, delivery_ids, as_of):
+    """Segment-level playback and CTA counts for video deliveries."""
+    if not delivery_ids:
+        return []
+    marks = ",".join("?" * len(delivery_ids))
+    return _q(con, "select * from video_segment_metrics_db.video_segment_metrics where delivery_id in (%s) "
+                   "and reported_on<=? order by delivery_id, segment_start_ms" % marks,
+              tuple(delivery_ids) + (as_of,))

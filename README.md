@@ -1,0 +1,86 @@
+# Are the Campaigns Working?
+
+A marketing budget allocation agent and its evaluator. Given a client brief, a cutoff
+date, a budget, a primary objective and a limit on a second metric, it recommends which
+ad variants to fund, in which approved placements, and for how much — leaving
+unsupported spend unallocated with a stated reason.
+
+The run is deterministic: no model inference, no network calls, no credentials.
+
+## Pipeline
+
+| Module | Responsibility |
+| --- | --- |
+| `code/tools.py` | Read-only retrieval over the campaign databases. One cutoff rule everywhere: a record is evidence only once reported **and** settled by `as_of`. |
+| `code/metrics.py` | Rebuilds the primary metric (cost per outcome, net value, confirmed outcomes) and the secondary rate from delivery-level records. Restated reports supersede earlier ones rather than being summed twice. |
+| `code/plan.py` | Builds one candidate per (ad, eligible placement) and allocates greedily, best supported option first. |
+| `code/compose.py` | Composes the comparison, creative and evidence columns from the records actually cited. |
+| `code/main.py` | Orchestrator. Writes one plan per scored request. |
+
+### Allocation rules
+
+- A candidate is fundable only with a **confirmed** primary value and a secondary metric
+  **confirmed to meet** the client's limit. Pending, unavailable or breaching evidence
+  leaves the money unallocated with a reason, never a guess.
+- A placement's `max_spend_usd` is a **budget shared by every variant running there**,
+  drawn down as allocations are made — not a per-ad cap. Per-variant caps come from the
+  ad limit records.
+- `net_value` requests are ranked **per dollar of observed spend**, which is how
+  placements that ran on different budgets are compared.
+- Signed contribution per qualifying outcome is read from the request text or from the
+  reason on the ad's spend limit when the request publishes one.
+- "Full-budget alternative" requests book **at most one** placement, on a projection:
+  whole outcomes from historical outcomes per ad dollar, rounded down, less the
+  reservation price, and only when that is positive.
+- `allocated + unallocated == budget`, exactly, in every case.
+
+## Evaluator
+
+`code/evaluation/main.py` runs five checks per case and writes one verdict each:
+
+| Check | Verifies |
+| --- | --- |
+| `budget_balance` | allocated + unallocated equals the request budget exactly |
+| `constraint_compliance` | funded placements are eligible, within placement and variant caps, and confirmed inside the secondary limit |
+| `evidence_backing` | every funded placement and reported metric is recomputed from the cited source records |
+| `comparison_validity` | completed comparisons cite recorded comparison and arm IDs visible at the cutoff; proposed tests state what is held fixed and the decision rule |
+| `completeness` | contract columns present, JSON arrays well formed, rationale populated |
+
+Two scripts keep the evaluator honest:
+
+- `code/evaluation/test_checks.py` breaks a submission five ways and asserts that each
+  check fires. Checks that only ever pass their own output prove nothing.
+- `code/evaluation/compare_samples.py` compares a sample run against the published worked
+  plans. It currently reproduces **37/37 plans and 270/270 decision metric values and
+  statuses** exactly.
+
+## Running it
+
+The input dataset is not published here. Place it at `dataset/` beside `code/`, then:
+
+```sh
+python code/main.py                      # 500 scored requests -> output.csv
+python code/main.py --sample             # 37 sample requests  -> sample_run.csv
+python code/evaluation/compare_samples.py # sample run vs the published worked plans
+python code/evaluation/main.py           # five evals -> evaluation.md, eval_results.json, validation_report.csv
+python code/evaluation/test_checks.py    # negative tests for the five checks
+```
+
+Requires Python 3 and its standard library only.
+
+## Status
+
+All 500 scored cases pass all five checks. The full run takes about 0.8 s on one core.
+
+Two cases are fully unallocated by design: one where every variant sits at 93% against a
+`>= 94%` floor, and one where neither reservation pays back its price.
+
+### Known limits
+
+- The inline-contribution and reservation request families have no published worked plan
+  to validate against; those cases rest on the arithmetic stated in the request text.
+- `evidence_backing` recomputes through the same candidate builder as the planner, so a
+  bug in that shared function would pass both. The sample comparison is the independent
+  check on it.
+- No image or video frame is interpreted visually. Creative recommendations are driven by
+  video segment drop-off counts, ad copy and CTA text.
