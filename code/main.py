@@ -90,7 +90,8 @@ def run(requests_csv, out_csv, extraction_report=True):
         requests = list(csv.DictReader(fh))
     rows = [plan_case(con, r) for r in requests]
     with open(out_csv, "w", newline="", encoding="utf-8") as fh:
-        writer = csv.DictWriter(fh, fieldnames=COLUMNS)
+        # LF, not the csv module's default CRLF: the contract requires it
+        writer = csv.DictWriter(fh, fieldnames=COLUMNS, lineterminator="\n")
         writer.writeheader()
         for row in rows:
             writer.writerow({k: (json.dumps(v, ensure_ascii=False) if k.endswith("_json") else v)

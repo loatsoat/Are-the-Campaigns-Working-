@@ -154,7 +154,7 @@ records zero model calls, zero tokens and zero cost, measured rather than estima
 
 Checked rather than asserted: running the command above from a different directory
 produced an `output.csv` byte-identical to the submitted one (SHA-256
-`02fc09121dcc2981...`).
+`b30b61658d4576ec...`).
 
 ## Known limits
 
