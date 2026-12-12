@@ -98,7 +98,7 @@ from the solution, so a bug in the planner's candidate builder cannot reproduce 
 sides. `python evaluation/independent.py` runs its own self-check on the visibility,
 restatement and undefined-metric rules.
 
-Four scripts check the evaluator rather than the plan:
+Five scripts check the evaluator rather than the plan:
 
 - `python evaluation/compare_samples.py` runs the 37 published sample requests and
   compares them to the published worked plans. It reproduces **37/37 plans and 270/270
@@ -124,6 +124,13 @@ Four scripts check the evaluator rather than the plan:
   violation cannot pass as a high score. **490 optimal, 0 suboptimal**, and 10 declined:
   a full-budget reservation is a choice between whole alternatives, not a split, so it
   has no frontier to compare. Writes `efficiency_report.json`.
+- `python evaluation/stress_allocator.py` runs fifty adversarial cases the dataset does
+  not contain -- zero budget, every candidate blocked, efficiencies identical to ten
+  decimals, a variant cap under the budget, and three variants drawing down one
+  placement's cap -- with the expected allocation written before the allocator runs.
+  **50/50 match.** The harness was checked against itself by stating the tie-break
+  backwards and the draw-down as independent caps, which produces 15 mismatches, so a
+  pass means something. Writes `stress_test_report.json`.
 - `python evaluation/test_checks.py` corrupts a submission twelve ways and asserts the
   right check fires each time. A check that only ever sees passing input proves nothing.
 

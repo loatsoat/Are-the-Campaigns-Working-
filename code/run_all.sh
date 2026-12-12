@@ -104,7 +104,16 @@ print('%d optimal, %d declined, %d suboptimal' % (d.get('optimal', 0), d.get('de
                                                   d.get('suboptimal', 0)))" "$ROOTDIR/efficiency_report.json") || { echo "FAIL: step $STEP efficiency (efficiency_report.json unreadable)"; exit 1; }
 echo "PASS: efficiency ($eff)"
 
-# e. the 37 published sample plans, compared to the published worked answers. This also
+# e. fifty adversarial cases the dataset does not contain, each with its expected
+# allocation written before the allocator runs.
+run "stress" "$PY" evaluation/stress_allocator.py
+stress=$("$PY" -c "
+import json, sys
+d = json.load(open(sys.argv[1], encoding='utf-8'))
+print('%d/%d' % (d['matched'], d['cases']))" "$ROOTDIR/stress_test_report.json") || { echo "FAIL: step $STEP stress (stress_test_report.json unreadable)"; exit 1; }
+echo "PASS: stress ($stress synthetic cases match their stated answer)"
+
+# f. the 37 published sample plans, compared to the published worked answers. This also
 # writes sample_run.csv, which step (f) needs: the mutation harness corrupts that rather
 # than the scored submission.
 run "sample oracle" "$PY" main.py --sample
@@ -122,19 +131,19 @@ case "$oracle" in
 esac
 echo "PASS: sample oracle ($oracle)"
 
-# f. one narrated trace per case, each halting if it disagrees with the allocator
+# g. one narrated trace per case, each halting if it disagrees with the allocator
 run "traces" "$PY" evaluation/make_traces.py
 traces=$(find evaluation/traces -name '*.txt' | wc -l | tr -d ' ')
 [ "$traces" = "500" ] || { echo "FAIL: step 4 traces ($traces written, expected 500)"; exit 1; }
 echo "PASS: traces ($traces cases narrated, no halts)"
 
-# g. mutation testing -- corrupts eval_results.json and validation_report.csv
+# h. mutation testing -- corrupts eval_results.json and validation_report.csv
 run "mutations" "$PY" evaluation/test_checks.py
 fired=$(grep -c '^ok ' "$LOG" || true)
 echo "PASS: mutations ($fired violations fire the right check)"
 rm -rf evaluation/_test_tmp
 
-# h. restore the clean evaluation that step (e) overwrote. Enforced, not documented.
+# i. restore the clean evaluation that step (e) overwrote. Enforced, not documented.
 run "evaluation (restored)" "$PY" evaluation/main.py
 final=$("$PY" -c "
 import json, sys
