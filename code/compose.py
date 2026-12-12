@@ -2,6 +2,7 @@
 import re
 
 import creative_vision
+import intent
 import tools
 
 
@@ -59,7 +60,8 @@ def comparisons(con, candidates, allocations, request, as_of, delivery_ids, feas
         scope = lead["scope"] if lead else {}
         held = [v for v in [scope.get("audience"), scope.get("channel"), "offer", "CTA"] if v]
         op = request["secondary_operator"]
-        out.append({
+        asked = intent.directive(request.get("question"))
+        proposed = {
             "status": "proposed",
             "comparison_id": None,
             "arms": ["current creative", "edited creative"],
@@ -67,13 +69,48 @@ def comparisons(con, candidates, allocations, request, as_of, delivery_ids, feas
             "held_fixed": held,
             "decision_rule": "Switch if the edit improves %s against the funded placement and %s stays %s %s%% once both arms settle." % (
                 request["objective"], request["secondary_metric"], op, request["secondary_limit_pct"]),
-        })
+        }
+        if asked:
+            _apply_directive(proposed, asked, request, op)
+        out.append(proposed)
         if feasibility:  # the request published test prices
             out[-1].update(feasibility)
     return out
 
 
-def creative_recommendations(con, candidates, allocations, as_of):
+def _apply_directive(proposed, asked, request, op):
+    """Make the proposed test answer the question the request actually asked.
+
+    Only the parts the request names are overridden. No request in this dataset names
+    its two arms, so the arms stay the funded creative against an edit of it; what the
+    request does name is the change to make and, sometimes, a precondition.
+    """
+    if asked.get("hypothesis"):
+        claim = asked["hypothesis"]
+        if not claim.lower().startswith("whether"):
+            claim = "whether a creative that %s improves %s" % (asked["quoted"], request["objective"])
+        proposed["hypothesis"] = "Test %s, against the funded creative as it stands." % claim
+        proposed["varied"] = [asked["quoted"]]
+        proposed["arms"] = ["funded creative as it stands",
+                            "same creative edited so it %s" % asked["quoted"]]
+        proposed["decision_rule"] = (
+            "Adopt the edit only if it improves %s against the funded placement by a margin that "
+            "survives both arms settling, and %s stays %s %s%%. If the edit does not move %s, keep "
+            "the current creative."
+            % (request["objective"], request["secondary_metric"], op,
+               request["secondary_limit_pct"], request["objective"]))
+    if asked.get("named_ad"):
+        proposed["arms"] = ["%s as it stands" % asked["named_ad"],
+                            "%s edited" % asked["named_ad"]]
+        proposed["subject_ad_id"] = asked["named_ad"]
+    if asked.get("condition"):
+        proposed["precondition"] = (
+            "The request asks for this test only if %s; check that before booking it."
+            % asked["condition"])
+    proposed["asked_for"] = "parsed from the request text"
+
+
+def creative_recommendations(con, candidates, allocations, as_of, peer=None):
     """Keep/edit advice for the top funded placements, cited to a segment or line of copy."""
     by_pair = {(c["ad_variant_id"], c["scope_id"]): c for c in candidates}
     recs, seen = [], set()
@@ -106,6 +143,9 @@ def creative_recommendations(con, candidates, allocations, as_of):
                 "source_id": c["ad_variant_id"],
             })
         _add_visual_evidence(recs[-1], media)
+    if recs and peer:
+        recs[0]["peer_benchmark"] = peer["note"]
+        recs[0]["peer_evidence"] = peer["evidence"]
     return recs
 
 
@@ -163,8 +203,15 @@ def evidence_refs(request, candidates, allocations, skipped, comparisons_out, re
     return out
 
 
-def rationale(request, allocations, unallocated, fundable, skipped):
-    """Plain explanation of how the plan fits goal, budget and the secondary limit."""
+def rationale(request, allocations, unallocated, fundable, skipped, goal=None):
+    """Plain explanation of how the plan fits goal, budget and the secondary limit.
+
+    `goal` is the objective in the client's own words, from their campaign brief, so the
+    plan opens on what the client said they wanted rather than on a column name.
+    """
+    opening = "the client's %s objective" % request["objective"]
+    if goal:
+        opening = "the brief's stated goal, %s (%s)" % (goal[0].lower() + goal[1:], request["objective"])
     if not allocations:
         why = skipped[0]["skip_reason"] if skipped else "no delivery records in the eligible placements by the cutoff"
         return ("No placement in %s clears the evidence bar at %s, so the full $%s stays unallocated. %s. "
@@ -182,9 +229,9 @@ def rationale(request, allocations, unallocated, fundable, skipped):
             a["allocation_usd"], a["ad_variant_id"], c["scope"].get("region") or c["scope_id"],
             c["primary"]["name"], ("$%g" % pv if c["primary"]["unit"] == "USD" else "%g" % pv),
             c["secondary"]["name"], c["secondary"]["value"]))
-    text = ("Funding follows the client's %s objective: %s. Every funded placement is eligible, "
+    text = ("Funding follows %s: %s. Every funded placement is eligible, "
             "within its spend cap, and confirmed %s %s%% on %s at the %s cutoff."
-            % (request["objective"], "; ".join(parts), request["secondary_operator"],
+            % (opening, "; ".join(parts), request["secondary_operator"],
                request["secondary_limit_pct"], request["secondary_metric"], request["as_of"]))
     if unallocated:
         held = next((c["skip_reason"] for c in skipped if c.get("skip_reason")), "spend caps in the approved placements")

@@ -81,6 +81,16 @@ def get_peer_ads(con, campaign_id):
               (campaign_id,))
 
 
+def get_peer_deliveries(con, ad_id, as_of):
+    """A peer ad's deliveries by the cutoff, wherever they ran.
+
+    Peer placements sit outside every case scope, so they are looked up by ad rather
+    than by scope. Benchmark evidence only; nothing here can be funded.
+    """
+    return _q(con, "select * from delivery_report_db.delivery_report where ad_id=? "
+                   "and delivery_date<=? order by delivery_id", (ad_id, as_of))
+
+
 def get_deliveries(con, scope_ids, as_of):
     """Delivery records in the given scopes that had run by the cutoff."""
     if not scope_ids:

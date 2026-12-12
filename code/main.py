@@ -13,6 +13,7 @@ import sys
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
 import compose
+import intent
 import plan
 import test_feasibility
 import tools
@@ -41,7 +42,8 @@ def plan_case(con, request):
 
     comps = compose.comparisons(con, candidates, allocations, request, as_of, delivery_ids,
                                 feasibility)
-    recs = compose.creative_recommendations(con, candidates, allocations, as_of)
+    peer = intent.peer_benchmark(con, request, as_of)  # benchmark only; never funded
+    recs = compose.creative_recommendations(con, candidates, allocations, as_of, peer)
     decision_metrics = []
     for c in candidates:
         entry = {"ad_variant_id": c["ad_variant_id"],
@@ -67,13 +69,14 @@ def plan_case(con, request):
         "comparisons_json": comps,
         "evidence_refs_json": compose.evidence_refs(request, candidates, allocations, skipped,
                                                     comps, recs, ad_limits),
-        "rationale": compose.rationale(request, allocations, unallocated, fundable, skipped),
+        "rationale": compose.rationale(request, allocations, unallocated, fundable, skipped,
+                                       intent.brief_goal(request["campaign_id"])[0]),
         "_feasibility": feasibility,
         "_terms": terms,
     }
 
 
-def run(requests_csv, out_csv):
+def run(requests_csv, out_csv, extraction_report=True):
     con = tools.connect()
     tools.build_brief_index(con)
     with open(requests_csv, newline="", encoding="utf-8") as fh:
@@ -85,7 +88,10 @@ def run(requests_csv, out_csv):
         for row in rows:
             writer.writerow({k: (json.dumps(v, ensure_ascii=False) if k.endswith("_json") else v)
                              for k, v in row.items() if not k.startswith("_")})
-    write_extraction_report(requests, rows, os.path.join(ROOT, "extraction_report.json"))
+    # The sample run must not touch it: it would overwrite the scored run's report
+    # with 37 rows that contain no priced request at all.
+    if extraction_report:
+        write_extraction_report(requests, rows, os.path.join(ROOT, "extraction_report.json"))
     return rows
 
 
@@ -100,7 +106,9 @@ def write_extraction_report(requests, rows, path):
         if not terms:
             continue
         priced.append(request["case_id"])
-        if "fits_deadline" in (feasibility or {}):
+        # counted only where the request names a review date, not merely where the
+        # field is present: with no date stated the verdict is null
+        if (feasibility or {}).get("fits_deadline") is not None:
             dated.append(request["case_id"])
         cases[request["case_id"]] = {
             "campaign_id": request["campaign_id"],
@@ -134,7 +142,7 @@ def main():
         src, dst = os.path.join(ROOT, "dataset", "sample_marketing_requests.csv"), os.path.join(ROOT, "sample_run.csv")
     else:
         src, dst = os.path.join(ROOT, "dataset", "marketing_requests.csv"), os.path.join(ROOT, "output.csv")
-    rows = run(src, dst)
+    rows = run(src, dst, extraction_report=not args.sample)
     print("wrote %d plans to %s" % (len(rows), dst))
 
 
