@@ -98,7 +98,7 @@ from the solution, so a bug in the planner's candidate builder cannot reproduce 
 sides. `python evaluation/independent.py` runs its own self-check on the visibility,
 restatement and undefined-metric rules.
 
-Three scripts check the evaluator rather than the plan:
+Four scripts check the evaluator rather than the plan:
 
 - `python evaluation/compare_samples.py` runs the 37 published sample requests and
   compares them to the published worked plans. It reproduces **37/37 plans and 270/270
@@ -114,6 +114,16 @@ Three scripts check the evaluator rather than the plan:
   `unavailable` status, which the field guide defines in words: a report filed but not
   settled, or filed without a number, is a result still expected, while `unavailable` is
   for a report that is not there or a denominator of zero.
+- `python evaluation/eval_efficiency.py` asks the question the six checks do not: is this
+  the best split the constraints allow, or just a consistent one? For each case it
+  rebuilds the fundable set from raw SQL, then tests four things -- that no unfunded
+  placement with room beats a funded one, that money is left over only when everything
+  fundable is capped out, that the plan reaches what a separately written best-rate-first
+  optimiser reaches, and that no transfer between two placements at any of five step
+  sizes improves the objective. It also refuses to compare an infeasible plan, so a cap
+  violation cannot pass as a high score. **490 optimal, 0 suboptimal**, and 10 declined:
+  a full-budget reservation is a choice between whole alternatives, not a split, so it
+  has no frontier to compare. Writes `efficiency_report.json`.
 - `python evaluation/test_checks.py` corrupts a submission twelve ways and asserts the
   right check fires each time. A check that only ever sees passing input proves nothing.
 

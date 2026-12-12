@@ -94,7 +94,17 @@ if len(cases) > 10:
 fi
 echo "PASS: independent check ($matched matched, 0 mismatched, $skipped not recomputable)"
 
-# d. the 37 published sample plans, compared to the published worked answers. This also
+# d. is the split the best one the constraints allow, or only a consistent one? This
+# one exits nonzero by itself when a case is beatable.
+run "efficiency" "$PY" evaluation/eval_efficiency.py
+eff=$("$PY" -c "
+import json, sys
+d = json.load(open(sys.argv[1], encoding='utf-8'))['verdicts']
+print('%d optimal, %d declined, %d suboptimal' % (d.get('optimal', 0), d.get('declined', 0),
+                                                  d.get('suboptimal', 0)))" "$ROOTDIR/efficiency_report.json") || { echo "FAIL: step $STEP efficiency (efficiency_report.json unreadable)"; exit 1; }
+echo "PASS: efficiency ($eff)"
+
+# e. the 37 published sample plans, compared to the published worked answers. This also
 # writes sample_run.csv, which step (f) needs: the mutation harness corrupts that rather
 # than the scored submission.
 run "sample oracle" "$PY" main.py --sample
@@ -112,19 +122,19 @@ case "$oracle" in
 esac
 echo "PASS: sample oracle ($oracle)"
 
-# e. one narrated trace per case, each halting if it disagrees with the allocator
+# f. one narrated trace per case, each halting if it disagrees with the allocator
 run "traces" "$PY" evaluation/make_traces.py
 traces=$(find evaluation/traces -name '*.txt' | wc -l | tr -d ' ')
 [ "$traces" = "500" ] || { echo "FAIL: step 4 traces ($traces written, expected 500)"; exit 1; }
 echo "PASS: traces ($traces cases narrated, no halts)"
 
-# f. mutation testing -- corrupts eval_results.json and validation_report.csv
+# g. mutation testing -- corrupts eval_results.json and validation_report.csv
 run "mutations" "$PY" evaluation/test_checks.py
 fired=$(grep -c '^ok ' "$LOG" || true)
 echo "PASS: mutations ($fired violations fire the right check)"
 rm -rf evaluation/_test_tmp
 
-# g. restore the clean evaluation that step (e) overwrote. Enforced, not documented.
+# h. restore the clean evaluation that step (e) overwrote. Enforced, not documented.
 run "evaluation (restored)" "$PY" evaluation/main.py
 final=$("$PY" -c "
 import json, sys
