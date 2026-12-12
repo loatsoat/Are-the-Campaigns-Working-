@@ -16,3 +16,4 @@ code/evaluation/_test_tmp/
 extraction_report.json
 mismatch_report.json
 submission-stage/
+code/evaluation/traces/
