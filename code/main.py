@@ -33,7 +33,11 @@ def plan_case(con, request):
     # Test feasibility, only where the request publishes a per-arm price. The money
     # available for a test is the budget left after the rollout; unallocated_budget_usd
     # is untouched by it, as the contract requires.
-    terms = test_feasibility.scan(request)
+    # How many arms the test is priced for comes from the records, not a constant: the
+    # campaign's own completed comparisons where any are visible, else the design's arms.
+    ab_rows = tools.get_ab_tests(con, delivery_ids, as_of)
+    arms, arms_basis = test_feasibility.arm_count(request, ab_rows)
+    terms = test_feasibility.scan(request, ab_rows)
     feasibility = None
     allocated = sum(float(a["allocation_usd"]) for a in allocations)
     if terms:
@@ -43,7 +47,7 @@ def plan_case(con, request):
         # Some requests price the test from a signed quote in the spend limits instead,
         # with its own population and timing rules; those are parsed from ad_limits.
         slots = test_feasibility.slot_terms(
-            [l["reason"] for l in ad_limits if l.get("reason")], as_of)
+            [l["reason"] for l in ad_limits if l.get("reason")], as_of, arms, arms_basis)
         if slots:
             feasibility = test_feasibility.assess_slots(request, slots, allocated)
 

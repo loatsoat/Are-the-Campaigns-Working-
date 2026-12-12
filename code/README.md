@@ -131,7 +131,7 @@ Five scripts check the evaluator rather than the plan:
   **50/50 match.** The harness was checked against itself by stating the tie-break
   backwards and the draw-down as independent caps, which produces 15 mismatches, so a
   pass means something. Writes `stress_test_report.json`.
-- `python evaluation/test_checks.py` corrupts a submission twelve ways and asserts the
+- `python evaluation/test_checks.py` corrupts a submission thirteen ways and asserts the
   right check fires each time. A check that only ever sees passing input proves nothing.
 
 `python evaluation/trace_case.py case_36 case_59` prints a hand-verifiable trace of any
@@ -154,7 +154,7 @@ records zero model calls, zero tokens and zero cost, measured rather than estima
 
 Checked rather than asserted: running the command above from a different directory
 produced an `output.csv` byte-identical to the submitted one (SHA-256
-`b30b61658d4576ec...`).
+`a49ef2e06eefba2a...`).
 
 ## Known limits
 
@@ -162,8 +162,12 @@ produced an `output.csv` byte-identical to the submitted one (SHA-256
   state their test terms in `ad_limits.reason` rather than in the request text, two of
   them with a choice between mutually exclusive slots. These are read from the signed
   quote, identified by the sentence stating the result-date arithmetic; superseded quotes
-  in the same case are ignored. Two arms are assumed throughout, which is true of every
-  request here and is not checked.
+  in the same case are ignored. A per-arm price is multiplied by an arm count derived
+  from the records -- a count the request states, else this campaign's own completed
+  comparisons, else the two arms of the proposed design -- and each priced comparison
+  publishes `arm_count` with the `arm_count_basis` that produced it. Every recorded
+  comparison in this dataset runs two arms, so the figure is the same; where it comes
+  from is no longer an assumption.
 - The evaluator imports nothing from the solution: `evaluation/independent.py` rebuilds
   the evidence from raw SQL, so a bug in the planner's candidate builder cannot pass both
   sides. `evaluation/trace_case.py` is the exception and deliberately so -- it narrates

@@ -32,7 +32,9 @@ else:
 
 DBS = ("case_scopes", "delivery_report", "outcome_reports", "secondary_reports",
        "ads", "ad_limits", "ab_tests")
-ARMS = 2
+DESIGN_ARMS = 2  # the two arms of the design the solution proposes, used only as a last resort
+RE_STATED_ARMS = re.compile(r"\b(two|three|four|five|\d+)[- ]arm\b|\b(two|three|four|five|\d+)\s+arms\b", re.I)
+ARM_WORDS = {"two": 2, "three": 3, "four": 4, "five": 5}
 OUTCOME_STAGE = "outcome"
 RESERVATION = "full-budget alternatives"
 
@@ -99,7 +101,33 @@ def review_date(question, as_of):
     return day
 
 
-def test_price(request):
+def arm_count(con, request, delivery_ids):
+    """How many arms a test is priced for, re-derived here from the records.
+
+    A per-arm price says the money is charged per arm and nothing about how many there
+    are, so a hardcoded multiplier would price a design nobody stated. Strongest
+    evidence first: a count the request states, then the arm count of this campaign's
+    own comparisons visible at the cutoff, then the proposed design's own arms.
+    """
+    found = RE_STATED_ARMS.search(request.get("question") or "")
+    if found:
+        word = (found.group(1) or found.group(2)).lower()
+        said = ARM_WORDS.get(word)
+        if said is None:
+            try:
+                said = int(word)
+            except ValueError:
+                said = None
+        if said and said >= 2:
+            return said, "stated in the request"
+    sizes = {len(arms) for arms in ab_arms(con, delivery_ids, request["as_of"]).values()
+             if len(arms) >= 2}
+    if sizes:
+        return max(sizes), "this campaign's completed comparisons"
+    return DESIGN_ARMS, "the proposed design's own arms"
+
+
+def test_price(request, arms=DESIGN_ARMS):
     """The per-arm media price the request text publishes, or None."""
     arm = RE_PER_ARM.search(request["question"] or "")
     if not arm:
@@ -107,8 +135,8 @@ def test_price(request):
     fee = RE_FEE.search(request["question"] or "")
     per_arm = float(arm.group(1).replace(",", ""))
     one_time = float(fee.group(1).replace(",", "")) if fee else 0.0
-    return {"per_arm_usd": per_arm, "arms": ARMS, "one_time_fee_usd": one_time,
-            "estimated_cost_usd": round(per_arm * ARMS + one_time, 2)}
+    return {"per_arm_usd": per_arm, "arms": arms, "one_time_fee_usd": one_time,
+            "estimated_cost_usd": round(per_arm * arms + one_time, 2)}
 
 
 def scopes(con, case_id):

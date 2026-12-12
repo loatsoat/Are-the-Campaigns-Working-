@@ -21,7 +21,14 @@ _MONTHS = ("january february march april may june july august september october 
            "november december").split()
 _REVIEW_DATE = re.compile(r"\b(%s)\s+(\d{1,2})\b" % "|".join(_MONTHS), re.I)
 
-ARMS = 2  # every priced request in this dataset prices a two-arm comparison
+# How many arms a proposed test has is evidence, not a constant. A per-arm price says
+# the money is charged per arm and nothing about how many there are, so multiplying by a
+# hardcoded 2 prices a design nobody stated. The count is taken from the campaign's own
+# completed comparisons where there are any, from an explicit count in the text where it
+# states one, and otherwise from the arms of the design actually being proposed.
+_STATED_ARMS = re.compile(r"\b(two|three|four|five|\d+)[- ]arm\b|\b(two|three|four|five|\d+)\s+arms\b", re.I)
+_ARM_WORDS = {"two": 2, "three": 3, "four": 4, "five": 5}
+DESIGN_ARMS = 2  # the design this solution proposes: the funded creative and one edit
 
 
 def _money(text):
@@ -58,7 +65,47 @@ def review_date(question, as_of):
     return found
 
 
-def scan(request):
+def stated_arms(text):
+    """An arm count written in the text, or None when the text states none."""
+    found = _STATED_ARMS.search(text or "")
+    if not found:
+        return None
+    word = (found.group(1) or found.group(2)).lower()
+    count = _ARM_WORDS.get(word)
+    if count is None:
+        try:
+            count = int(word)
+        except ValueError:
+            return None
+    return count if count >= 2 else None
+
+
+def arm_count(request, comparisons=(), design_arms=DESIGN_ARMS):
+    """(count, basis): how many arms the test is priced for, and where that came from.
+
+    Preference order is strongest evidence first: a count the request states, then the
+    arm count of this campaign's own completed comparisons, then the number of arms in
+    the design being proposed. The basis travels with the figure so a reader can see
+    which of the three answered, rather than trusting a constant.
+    """
+    said = stated_arms(request.get("question"))
+    if said:
+        return said, "the request states a %d-arm test" % said
+    seen = {}
+    for comp in comparisons:
+        seen.setdefault(comp["comparison_id"], set()).add(comp["arm_id"])
+    sizes = sorted({len(arms) for arms in seen.values() if len(arms) >= 2})
+    if len(sizes) == 1:
+        return sizes[0], ("every completed comparison on this campaign visible at the "
+                          "cutoff ran %d arms (%d comparison(s))" % (sizes[0], len(seen)))
+    if sizes:
+        return max(sizes), ("completed comparisons on this campaign ran %s arms; priced "
+                            "for the largest" % " and ".join(str(n) for n in sizes))
+    return design_arms, ("no completed comparison is visible at the cutoff, so the test "
+                         "is priced for the %d arms of the proposed design" % design_arms)
+
+
+def scan(request, comparisons=()):
     """Return the stated test prices, or None when the request publishes none."""
     arm = _PER_ARM.search(request["question"] or "")
     if not arm:
@@ -66,11 +113,13 @@ def scan(request):
     fee = _ONE_TIME_FEE.search(request["question"] or "")
     per_arm = _money(arm.group(1))
     one_time = _money(fee.group(1)) if fee else 0.0
+    arms, basis = arm_count(request, comparisons)
     return {
         "per_arm_usd": per_arm,
-        "arms": ARMS,
+        "arms": arms,
+        "arms_basis": basis,
         "one_time_fee_usd": one_time,
-        "estimated_cost_usd": round(per_arm * ARMS + one_time, 2),
+        "estimated_cost_usd": round(per_arm * arms + one_time, 2),
         "review_date": review_date(request.get("question"), request.get("as_of")),
     }
 
@@ -86,6 +135,8 @@ def assess(request, terms, allocated_usd, secondary_window_days, reporting_lag_d
     available = round(budget - allocated_usd, 2)
     out = {
         "estimated_cost_usd": terms["estimated_cost_usd"],
+        "arm_count": terms["arms"],
+        "arm_count_basis": terms.get("arms_basis"),
         "cost_basis": "%d arms x $%g media per arm%s" % (
             terms["arms"], terms["per_arm_usd"],
             " plus a one-time $%g fee" % terms["one_time_fee_usd"] if terms["one_time_fee_usd"] else ""),
@@ -156,11 +207,13 @@ def _int(value):
     return _WORD_NUMBERS.get(str(value).lower()) or int(value)
 
 
-def slot_terms(reasons, as_of):
+def slot_terms(reasons, as_of, arms=DESIGN_ARMS, arms_basis=None):
     """Parse the signed test quote out of a case's ad_limits reasons.
 
     `reasons` is every reason string for the case. Returns the start date, review days
     and one entry per bookable slot, or None when no row states the result-date rule.
+    A slot quoted per arm is multiplied by `arms`, which the caller derives from the
+    records rather than assuming; a slot quoted as a total is already for every arm.
     """
     signed = next((r for r in reasons if _RESULT_RULE.search(r)), None)
     if not signed:
@@ -186,7 +239,8 @@ def slot_terms(reasons, as_of):
         if not (need and avail and rate):
             continue
         slots.append({"slot": m.group(1).lower(), "estimated_cost_usd": float(m.group(2)),
-                      "cost_basis": "$%g total for both arms" % float(m.group(2)),
+                      "cost_basis": "$%g total for every arm, as the quote states it"
+                               % float(m.group(2)),
                       "needed_per_arm": int(need.group(1)),
                       "available_per_arm": int(avail.group(1)),
                       "delivered_per_arm_per_day": int(rate.group(1))})
@@ -199,18 +253,19 @@ def slot_terms(reasons, as_of):
         one_time = _money(fee.group(1)) if fee else 0.0
         per_arm = float(cost.group(1))
         slots.append({
-            "slot": "signed quote", "estimated_cost_usd": round(per_arm * ARMS + one_time, 2),
+            "slot": "signed quote", "estimated_cost_usd": round(per_arm * arms + one_time, 2),
             "cost_basis": "%d arms x $%g media per arm%s" % (
-                ARMS, per_arm, " plus a one-time $%g setup fee" % one_time if one_time else ""),
+                arms, per_arm, " plus a one-time $%g setup fee" % one_time if one_time else ""),
             "needed_per_arm": int(need.group(1)), "available_per_arm": int(avail.group(1)),
             "delivered_per_arm_per_day": int(rate.group(1))})
-    return {"start_date": start, "review_days": _int(review.group(1)), "slots": slots}
+    return {"start_date": start, "review_days": _int(review.group(1)), "slots": slots,
+            "arms": arms, "arms_basis": arms_basis}
 
 
 def assess_slots(request, terms, allocated_usd):
     """Choose the largest bookable slot, or say what would have to change.
 
-    A slot is bookable only if its population covers what both arms need, its result
+    A slot is bookable only if its population covers what every arm needs, its result
     lands on or before the review date the request names, and it fits the money left
     after the rollout. "Largest" means the biggest sample per arm, which is what the
     requests ask for; among equals the cheaper slot wins.
@@ -248,6 +303,8 @@ def assess_slots(request, terms, allocated_usd):
     best = max(feasible, key=lambda o: (o["needed_per_arm"], -o["estimated_cost_usd"])) if feasible else None
     out = {
         "test_terms_source": "signed placement quote in the ad spend limits, not the request text",
+        "arm_count": terms.get("arms"),
+        "arm_count_basis": terms.get("arms_basis"),
         "slot_options": options,
         "available_for_test_usd": available,
         "review_date": review.isoformat() if review else None,
@@ -292,6 +349,26 @@ def _remedy(options, review):
 
 def selfcheck():
     """The parser must read the authoritative quote and ignore superseded rows."""
+    # the arm count is evidence, never a constant
+    assert stated_arms("we want a three-arm test") == 3
+    assert stated_arms("budget for 4 arms") == 4
+    assert stated_arms("$22 of media per arm") is None, \
+        "a per-arm price states a rate, not a number of arms"
+    assert stated_arms("a one-arm test") is None, "a comparison needs at least two arms"
+    req = {"question": "Media is $23 per arm.", "as_of": "2026-06-30"}
+    two = [{"comparison_id": "c1", "arm_id": "a1"}, {"comparison_id": "c1", "arm_id": "a2"}]
+    three = two + [{"comparison_id": "c1", "arm_id": "a3"}]
+    assert arm_count(req, three)[0] == 3, "the campaign's own comparisons set the count"
+    assert arm_count(req, two)[0] == 2
+    assert arm_count(req, [])[0] == DESIGN_ARMS, "with no evidence, the design's own arms"
+    assert "no completed comparison" in arm_count(req, [])[1], \
+        "the basis has to say which of the three answered"
+    assert arm_count({"question": "A three-arm test, please."}, two)[0] == 3, \
+        "a count the request states outranks the recorded comparisons"
+    priced = scan({"question": "at least $24 of media per arm plus a one-time $6 setup fee",
+                   "as_of": "2026-06-30"}, three)
+    assert priced["arms"] == 3 and priced["estimated_cost_usd"] == 78.0, priced
+
     provisional = ("Provisional accelerated quote: $19 and 28 available per arm. "
                    "The audience roster had not been deduplicated when this was quoted.")
     signed = ("Both slots attach to this general PDF version and share the same US population "

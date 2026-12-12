@@ -82,7 +82,7 @@ def _quote_terms(reasons, as_of):
     return row, day, days
 
 
-def _quote_prices(row):
+def _quote_prices(row, arms):
     """{slot name: the only price the quote's own words allow}, or None if it states none.
 
     This is exact arithmetic, not a plausibility test: a figure that merely happens to
@@ -102,17 +102,17 @@ def _quote_prices(row):
         fee = 0.0
     else:
         return None  # a per-arm floor with the fee neither stated nor ruled out
-    return {"signed quote": round(float(media.group(1)) * 2 + fee, 2)}
+    return {"signed quote": round(float(media.group(1)) * arms + fee, 2)}
 
 
 
-def _check_slots(carriers, reasons, request, available, unallocated):
+def _check_slots(carriers, reasons, request, available, unallocated, arms, arms_basis):
     """Verdicts for a slot-quote case: arithmetic, each verdict, and the budget invariant."""
     quote = _quote_terms(reasons, request["as_of"])
     if quote is None:
         return ["test cost fields reported for a case whose ad spend limits publish no test quote"]
     row, start, review_days = quote
-    prices = _quote_prices(row)
+    prices = _quote_prices(row, arms)
     review = independent.review_date(request.get("question"), request.get("as_of"))
     faults = []
     for c in carriers:
@@ -145,6 +145,9 @@ def _check_slots(carriers, reasons, request, available, unallocated):
                         and cost <= available)
             if o.get("bookable") is not bookable:
                 faults.append("slot %r reports bookable %r" % (o.get("slot"), o.get("bookable")))
+        if c.get("arm_count") not in (None, arms):
+            faults.append("prices %r arms where the records support %d (%s)"
+                          % (c.get("arm_count"), arms, arms_basis))
         if abs(_f(c.get("available_for_test_usd")) - available) > 0.01:
             faults.append("available_for_test_usd $%g, budget less allocations gives $%g"
                           % (_f(c.get("available_for_test_usd")), available))
@@ -288,14 +291,17 @@ def evaluate_case(con, request, row, header_ok):
     # Re-derives the test economics from the request text and the plan's own allocations.
     # The invariant that matters most: a proposed test's cost must never reduce
     # unallocated_budget_usd, which the contract computes from the rollout alone.
-    terms = independent.test_price(request)
+    arms, arms_basis = independent.arm_count(
+        con, request, [d for c in candidates for d in c["delivery_ids"]])
+    terms = independent.test_price(request, arms)
     proposed = [c for c in comparisons if c.get("status") == "proposed"]
     carriers = [c for c in proposed if "estimated_cost_usd" in c]
     faults = []
     if terms is None:
         if carriers:
             faults = _check_slots(carriers, [l["reason"] for l in ad_limits if l.get("reason")],
-                                  request, round(budget - total, 2), unallocated)
+                                  request, round(budget - total, 2), unallocated, arms,
+                                  arms_basis)
             if not faults:
                 result["test_feasibility"] = (
                     True, "slot result dates, prices and verdicts re-derived from the signed quote "

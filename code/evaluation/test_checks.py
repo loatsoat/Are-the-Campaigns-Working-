@@ -169,6 +169,22 @@ def mutate_plausible_price(rows):
 
 
 
+def mutate_wrong_arm_count(rows):
+    """Price the test for three arms where the records support two.
+
+    The arm count used to be a module constant, so no check could disagree with it.
+    It is derived from the records now, which means it can be wrong and caught.
+    """
+    for r in rows:
+        if r["case_id"] == SLOT_CASE:
+            comps = json.loads(r["comparisons_json"])
+            for c in comps:
+                if "arm_count" in c:
+                    c["arm_count"] = 3
+            r["comparisons_json"] = json.dumps(comps)
+
+
+
 PENDING_CASE = "case_227"  # ad_123's outcome report is neither settled nor restated by the cutoff
 
 
@@ -196,6 +212,7 @@ FULL_CASES = [("test_feasibility", mutate_test_cost),
               ("test_feasibility", mutate_superseded_quote),
               ("test_feasibility", mutate_slot_result_date),
               ("test_feasibility", mutate_plausible_price),
+              ("test_feasibility", mutate_wrong_arm_count),
               ("evidence_backing", mutate_pending_zero)]
 
 CASES = [("budget_balance", mutate_budget),
