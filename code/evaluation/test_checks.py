@@ -6,7 +6,14 @@ import subprocess
 import sys
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-ROOT = os.path.dirname(os.path.dirname(HERE))
+# generated artifacts sit beside dataset/: two levels up in the repository, one in the
+# flat archive. Search for it rather than assume the nesting.
+for _base in (os.path.dirname(os.path.dirname(HERE)), os.path.dirname(HERE), os.getcwd()):
+    if os.path.isdir(os.path.join(_base, "dataset")):
+        ROOT = _base
+        break
+else:
+    ROOT = os.path.dirname(os.path.dirname(HERE))
 SCRATCH = os.path.join(HERE, "_test_tmp")
 csv.field_size_limit(10 ** 7)
 
