@@ -51,7 +51,7 @@ The run is deterministic: no model inference, no network calls, no credentials.
 | `completeness` | contract columns present, JSON arrays well formed, rationale populated |
 | `test_feasibility` | where the request publishes a per-arm test price, the cost, the budget available after rollout and the budget verdict re-derive from the request text, and no test cost has been deducted from `unallocated_budget_usd` |
 
-Two scripts keep the evaluator honest:
+Four scripts keep the evaluator honest:
 
 - `code/evaluation/test_checks.py` breaks a submission seven ways and asserts that the
   right check fires each time. Checks that only ever pass their own output prove nothing.
@@ -67,6 +67,12 @@ Two scripts keep the evaluator honest:
   a negative remaining budget, or a constraint marked as met whose value is outside the
   limit. It narrates the real pipeline and halts if its walk disagrees with what
   `plan.allocate` produced, so the trace cannot drift from the code it describes.
+- `code/evaluation/eval_independent.py` recomputes every published metric from the raw
+  tables while importing **nothing** from the planner: its own connection, join path,
+  regexes and arithmetic. A bug in a shared helper cannot pass both sides. It reports
+  **3261 matched, 0 mismatched**, and refuses to recompute the 20 reservation
+  projections rather than re-derive the planner's own assumption and call that
+  agreement; those are listed, not counted as matches.
 
 ## Running it
 
@@ -79,13 +85,17 @@ python code/evaluation/compare_samples.py # sample run vs the published worked p
 python code/evaluation/main.py           # six evals -> evaluation.md, eval_results.json, validation_report.csv
 python code/evaluation/test_checks.py    # negative tests for the six checks
 python code/evaluation/trace_case.py case_36 case_59   # step-by-step allocation trace
+python code/evaluation/eval_independent.py # recompute output.csv from the raw tables -> mismatch_report.json
+python code/evaluation/eval_independent.py --selfcheck  # assert the restatement and limit rules
 ```
 
 Requires Python 3 and its standard library only.
 
 ## Status
 
-All 500 scored cases pass all six checks. The full run takes about 0.8 s on one core.
+All 500 scored cases pass all six checks, and an independent recomputation from the raw
+tables agrees with every published metric it can derive. The full run takes about 0.8 s on
+one core.
 
 Two cases are fully unallocated by design: one where every variant sits at 93% against a
 `>= 94%` floor, and one where neither reservation pays back its price.
@@ -98,8 +108,11 @@ All 16 cases in the two families without a published worked plan (6 inline-contr
 - The inline-contribution and reservation request families have no published worked plan
   to validate against; those cases rest on the arithmetic stated in the request text.
 - `evidence_backing` recomputes through the same candidate builder as the planner, so a
-  bug in that shared function would pass both. The sample comparison is the independent
-  check on it.
+  bug in that shared function would pass both. `eval_independent.py` and the sample
+  comparison are the independent checks on it; the check itself still shares the code.
+  It found one such bug: an unknown outcome count was being carried into the arithmetic
+  as zero, publishing a net value of exactly minus the spend for evidence that did not
+  exist yet. Fixed at the root, in `metrics.outcome_evidence`.
 - No image or video frame is interpreted visually. Creative recommendations are driven by
   video segment drop-off counts, ad copy and CTA text.
 - `fits_deadline` is judged against `decision_deadline`, on the assumption that it is the
