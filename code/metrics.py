@@ -62,7 +62,11 @@ def outcome_evidence(reports, success_event, as_of):
             latest[key] = r
     usable = [r for r in latest.values() if r["count"] is not None]
     if not usable:
-        return None, ("pending" if pending else "unavailable"), []
+        # A report that exists but carries no number yet is "the result is still
+        # expected", not "the report is missing": the contract's pending, not its
+        # unavailable (dataset/output_json.md). secondary_evidence below already reads
+        # it that way; this path used to disagree with it on the same evidence shape.
+        return None, ("pending" if (pending or latest) else "unavailable"), []
     return (sum(r["count"] for r in usable),
             ("partial_window" if pending else "confirmed"),
             [r["report_id"] for r in usable])

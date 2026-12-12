@@ -110,7 +110,10 @@ Three scripts check the evaluator rather than the plan:
   shared helper cannot pass both sides. It reports **3261 matched, 0 mismatched**, and
   declines to recompute 20 reservation projections rather than re-derive the agent's own
   assumption and call that agreement. It found one real bug this way: an unknown outcome
-  count was being carried into the arithmetic as zero.
+  count was being carried into the arithmetic as zero. It also checks the `pending` versus
+  `unavailable` status, which the field guide defines in words: a report filed but not
+  settled, or filed without a number, is a result still expected, while `unavailable` is
+  for a report that is not there or a denominator of zero.
 - `python evaluation/test_checks.py` corrupts a submission twelve ways and asserts the
   right check fires each time. A check that only ever sees passing input proves nothing.
 

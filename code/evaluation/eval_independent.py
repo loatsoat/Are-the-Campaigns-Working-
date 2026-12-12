@@ -91,6 +91,18 @@ def latest(rows, as_of):
     return best
 
 
+def in_flight(rows, as_of):
+    """True when some report was filed by the cutoff but had not settled.
+
+    The contract calls that result "still expected" -- pending -- and reserves
+    unavailable for a report that is missing or a denominator that is zero
+    (dataset/output_json.md). Treating an unsettled report as missing, which is what
+    skipping it silently amounts to, answers the wrong question.
+    """
+    return any(not visible(r["reported_on"], r["settles_on"], as_of)
+               and r["reported_on"] and r["reported_on"] <= as_of for r in rows)
+
+
 def outcomes(con, ids, event, as_of):
     """(count, status). None count means the latest visible report has no number yet."""
     if not ids:
@@ -99,10 +111,8 @@ def outcomes(con, ids, event, as_of):
          "WHERE delivery_id IN (%s) AND event = ? AND stage = 'outcome'")
     rows = con.execute(q % ",".join("?" * len(ids)), ids + [event]).fetchall()
     best = latest(rows, as_of)
-    if len(best) < len(ids):
-        return None, "unavailable"
-    if any(r["count"] is None for r in best.values()):
-        return None, "pending"
+    if len(best) < len(ids) or any(r["count"] is None for r in best.values()):
+        return None, ("pending" if (in_flight(rows, as_of) or best) else "unavailable")
     return sum(r["count"] for r in best.values()), "confirmed"
 
 
@@ -113,14 +123,12 @@ def secondary(con, ids, metric, as_of):
          "FROM secondary_reports.secondary_reports WHERE delivery_id IN (%s) AND metric = ?")
     rows = con.execute(q % ",".join("?" * len(ids)), ids + [metric]).fetchall()
     best = latest(rows, as_of)
-    if len(best) < len(ids):
-        return None, "unavailable"
-    if any(r["numerator"] is None for r in best.values()):
-        return None, "pending"
+    if len(best) < len(ids) or any(r["numerator"] is None for r in best.values()):
+        return None, ("pending" if (in_flight(rows, as_of) or best) else "unavailable")
     num = sum(r["numerator"] for r in best.values())
     den = sum(r["denominator"] for r in best.values())
     if not den:
-        return None, "unavailable"
+        return None, "unavailable"  # the contract names a zero denominator explicitly
     return round(100.0 * num / den, 2), "confirmed"
 
 
@@ -203,6 +211,16 @@ def main():
                 ("secondary.meets_limit", sec.get("meets_limit"),
                  meets(sv, req["secondary_operator"], limit)),
             ]
+            # Status was context here and nothing more, so a plan could mislabel every
+            # unknown and still match. Only the one distinction the contract draws in
+            # words is checked: a report filed but not settled, or filed without a
+            # number, is pending; unavailable is for a report that is not there. Where
+            # either side reports a value, or a vocabulary this script does not model
+            # (partial_window, projected), there is nothing to compare.
+            for field, shown, mine in (("primary.status", prim.get("status"), ostat),
+                                       ("secondary.status", sec.get("status"), sstat)):
+                if shown in ("pending", "unavailable") and mine in ("pending", "unavailable"):
+                    checks.append((field, shown, mine))
             for field, agent, mine in checks:
                 if isinstance(agent, (int, float)) and isinstance(mine, (int, float)):
                     ok = abs(agent - mine) < TOL
@@ -247,6 +265,10 @@ def selfcheck():
         "a correction supersedes, it never accumulates"
     assert meets(3.6, "<=", 6.0) is True and meets(7.0, "<=", 6.0) is False
     assert meets(None, "<=", 6.0) is None, "unproven is not breached"
+    assert in_flight(rows, "2026-06-17") is True, "filed but unsettled is in flight"
+    assert in_flight(rows, "2026-06-30") is False, "settled reports are not in flight"
+    assert in_flight([row("d1", "2026-07-01", None, 3)], "2026-06-30") is False, \
+        "a report filed after the cutoff is not evidence in flight, it is not filed yet"
     print("selfcheck ok")
 
 
