@@ -13,18 +13,14 @@ import os
 import sys
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-# the modules sit in code/ in the repository and beside this folder in the archive
-for _candidate in (os.path.join(os.path.dirname(os.path.dirname(HERE)), "code"),
-                   os.path.dirname(HERE)):
-    if os.path.isfile(os.path.join(_candidate, "tools.py")):
-        sys.path.insert(0, _candidate)
-        break
+sys.path.insert(0, HERE)
 
-import plan
-import test_feasibility
-import tools
+# Nothing from the planner is imported here, by design: the evaluator used to call
+# plan.build_candidates, so a bug in it reproduced on both sides and no check could see
+# it. independent.py rebuilds the same evidence from raw SQL.
+import independent
 
-ROOT = tools.ROOT
+ROOT = os.path.dirname(independent.DATA)
 
 csv.field_size_limit(10 ** 7)
 
@@ -84,7 +80,7 @@ def _check_slots(carriers, reasons, request, available, unallocated):
     if quote is None:
         return ["test cost fields reported for a case whose ad spend limits publish no test quote"]
     row, start, review_days = quote
-    review = test_feasibility.review_date(request.get("question"), request.get("as_of"))
+    review = independent.review_date(request.get("question"), request.get("as_of"))
     faults = []
     for c in carriers:
         options = c.get("slot_options") or []
@@ -147,11 +143,10 @@ def evaluate_case(con, request, row, header_ok):
     except (ValueError, TypeError) as exc:
         return {c: (False, "unreadable JSON: %s" % exc) for c in CHECKS}, None
 
-    scopes = tools.get_case_scopes(con, request["case_id"])
-    candidates, ad_limits = plan.build_candidates(con, request, scopes, as_of)
-    reservation = plan._RESERVATION in (request["question"] or "")
+    candidates, ad_limits, scopes = independent.candidates(con, request, as_of)
+    reservation = independent.RESERVATION in (request["question"] or "")
     if reservation:
-        plan.apply_reservation_terms(request, candidates)
+        independent.apply_reservation(request, candidates)
     by_pair = {(c["ad_variant_id"], c["scope_id"]): c for c in candidates}
     eligible = {s["scope_id"] for s in scopes if s["eligible"]}
     scope_cap = {s["scope_id"]: s["max_spend_usd"] for s in scopes}
@@ -229,10 +224,7 @@ def evaluate_case(con, request, row, header_ok):
                                   "%d metric entries recomputed from the source records" % len(metrics_out))
 
     # 4. comparison validity ------------------------------------------------
-    rows = tools.get_ab_tests(con, [d for c in candidates for d in c["delivery_ids"]], as_of)
-    real_arms = {}
-    for r in rows:
-        real_arms.setdefault(r["comparison_id"], set()).add(r["arm_id"])
+    real_arms = independent.ab_arms(con, [d for c in candidates for d in c["delivery_ids"]], as_of)
     issues = []
     for comp in comparisons:
         if comp.get("status") == "analyzed":
@@ -262,7 +254,7 @@ def evaluate_case(con, request, row, header_ok):
     # Re-derives the test economics from the request text and the plan's own allocations.
     # The invariant that matters most: a proposed test's cost must never reduce
     # unallocated_budget_usd, which the contract computes from the rollout alone.
-    terms = test_feasibility.scan(request)
+    terms = independent.test_price(request)
     proposed = [c for c in comparisons if c.get("status") == "proposed"]
     carriers = [c for c in proposed if "estimated_cost_usd" in c]
     faults = []
@@ -295,7 +287,7 @@ def evaluate_case(con, request, row, header_ok):
                               % c.get("fits_budget"))
             # null is a legitimate verdict: it means the request names no review date.
             # Re-derive which of the two it should be rather than trusting the planner.
-            stated = test_feasibility.review_date(request.get("question"), request.get("as_of"))
+            stated = independent.review_date(request.get("question"), request.get("as_of"))
             got = c.get("fits_deadline")
             if stated is None and got is not None:
                 faults.append("fits_deadline is %r but the request states no review date to "
@@ -340,8 +332,7 @@ def main():
     ap.add_argument("--requests", default=os.path.join(ROOT, "dataset", "marketing_requests.csv"))
     args = ap.parse_args()
 
-    con = tools.connect()
-    tools.build_brief_index(con)
+    con = independent.connect()
     with open(args.requests, newline="", encoding="utf-8") as fh:
         requests = list(csv.DictReader(fh))
     with open(args.submission, newline="", encoding="utf-8") as fh:

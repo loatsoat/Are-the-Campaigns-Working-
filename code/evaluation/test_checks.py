@@ -144,11 +144,33 @@ def mutate_slot_result_date(rows):
 
 
 
+PENDING_CASE = "case_227"  # ad_123's outcome report is neither settled nor restated by the cutoff
+
+
+def mutate_pending_zero(rows):
+    """Reinstate the bug that passed every check: an unknown count scored as zero.
+
+    net_value with no visible outcome count becomes exactly -spend, a concrete figure
+    for evidence that does not exist. The old evaluator could not see it, because it
+    asked the planner's own build_candidates for the expected value.
+    """
+    for r in rows:
+        if r["case_id"] == PENDING_CASE:
+            metrics = json.loads(r["decision_metrics_json"])
+            for m in metrics:
+                if m["ad_variant_id"] == "ad_123" and m["primary"]["value"] is None:
+                    m["primary"]["value"] = -94.21
+                    m["primary"]["status"] = "confirmed"
+            r["decision_metrics_json"] = json.dumps(metrics)
+
+
+
 FULL_CASES = [("test_feasibility", mutate_test_cost),
               ("test_feasibility", mutate_test_cost_deducted),
               ("test_feasibility", mutate_invented_deadline),
               ("test_feasibility", mutate_superseded_quote),
-              ("test_feasibility", mutate_slot_result_date)]
+              ("test_feasibility", mutate_slot_result_date),
+              ("evidence_backing", mutate_pending_zero)]
 
 CASES = [("budget_balance", mutate_budget),
          ("constraint_compliance", mutate_constraint),

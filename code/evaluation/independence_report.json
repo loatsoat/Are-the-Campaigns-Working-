@@ -1,0 +1,33 @@
+{
+  "what_changed": "evaluate_case's evidence now comes from evaluation/independent.py, which queries the SQLite files directly. The evaluator imports nothing from the planner (plan, tools, metrics, test_feasibility).",
+  "tolerance": 0.005,
+  "note": "metric values are compared exactly, not within tolerance: both sides round to two decimals, so exact equality is the stricter test.",
+  "checks_after": {
+    "budget_balance": 0,
+    "constraint_compliance": 0,
+    "evidence_backing": 0,
+    "comparison_validity": 0,
+    "completeness": 0,
+    "test_feasibility": 0
+  },
+  "cases_passing_all_checks": 500,
+  "mismatches": [],
+  "known_rule_differences": [
+    {
+      "where": "outcome and secondary aggregation",
+      "independent_py": "scores the reports that are visible and flags partial_window when another report is in flight",
+      "eval_independent_py": "declines the case entirely when any delivery lacks a visible report (its 20 not_recomputable cases)",
+      "effect_on_this_run": "none: no funded placement in the 500 cases has a partially reported delivery set, so the two rules agree on every value"
+    }
+  ],
+  "still_shares_the_planner": [
+    {
+      "file": "evaluation/trace_case.py",
+      "imports": [
+        "plan",
+        "tools"
+      ],
+      "why_kept": "it is a narrator, not a check: its stated purpose is to describe the real pipeline and halt when its narration disagrees with what the allocator produced. Pointing it at a second implementation would make it describe code that does not run."
+    }
+  ]
+}

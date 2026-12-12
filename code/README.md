@@ -65,7 +65,11 @@ scored case to `evaluation/evaluation.md`, plus `eval_results.json` and
 | `completeness` | contract columns present, JSON arrays well formed, rationale populated |
 | `test_feasibility` | stated test cost, budget available after rollout and the budget verdict re-derive from the request text, and no test cost was deducted from `unallocated_budget_usd` |
 
-All 500 scored cases pass all six.
+All 500 scored cases pass all six. The evidence behind every check is rebuilt by
+`evaluation/independent.py`, which queries the SQLite files directly and imports nothing
+from the solution, so a bug in the planner's candidate builder cannot reproduce on both
+sides. `python evaluation/independent.py` runs its own self-check on the visibility,
+restatement and undefined-metric rules.
 
 Three scripts check the evaluator rather than the plan:
 
@@ -80,7 +84,7 @@ Three scripts check the evaluator rather than the plan:
   declines to recompute 20 reservation projections rather than re-derive the agent's own
   assumption and call that agreement. It found one real bug this way: an unknown outcome
   count was being carried into the arithmetic as zero.
-- `python evaluation/test_checks.py` corrupts a submission ten ways and asserts the
+- `python evaluation/test_checks.py` corrupts a submission eleven ways and asserts the
   right check fires each time. A check that only ever sees passing input proves nothing.
 
 `python evaluation/trace_case.py case_36 case_59` prints a hand-verifiable trace of any
@@ -106,13 +110,17 @@ produced an `output.csv` byte-identical to the submitted one (SHA-256
 
 ## Known limits
 
-- Five requests (`case_50`, `case_138`, `case_426`, `case_433`, `case_459`) state their
-  test terms in `ad_limits.reason` rather than in the request text, two of them with a
-  choice between mutually exclusive slots. The price scan reads the request text, so it
-  finds none of them.
-- `evidence_backing` recomputes through the same candidate builder as the agent, so a bug
-  in that shared function would pass both sides. `eval_independent.py` and the sample
-  comparison are the independent checks on it.
+- Six requests (`case_50`, `case_88`, `case_138`, `case_426`, `case_433`, `case_459`)
+  state their test terms in `ad_limits.reason` rather than in the request text, two of
+  them with a choice between mutually exclusive slots. These are read from the signed
+  quote, identified by the sentence stating the result-date arithmetic; superseded quotes
+  in the same case are ignored. Two arms are assumed throughout, which is true of every
+  request here and is not checked.
+- The evaluator imports nothing from the solution: `evaluation/independent.py` rebuilds
+  the evidence from raw SQL, so a bug in the planner's candidate builder cannot pass both
+  sides. `evaluation/trace_case.py` is the exception and deliberately so -- it narrates
+  the real pipeline and halts when its own walk disagrees with what the allocator
+  produced, which only works if it calls that code.
 - No video frame is interpreted visually; extracting the frame at a drop-off timestamp
   needs `ffmpeg`, which was unavailable. The 32 still assets behind funded ads were each
   inspected once and captioned, and those captions are written descriptions rather than a
