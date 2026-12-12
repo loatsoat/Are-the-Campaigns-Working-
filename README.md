@@ -60,6 +60,13 @@ Two scripts keep the evaluator honest:
 - `code/evaluation/compare_samples.py` compares a sample run against the published worked
   plans. It currently reproduces **37/37 plans and 270/270 decision metric values and
   statuses** exactly.
+- `code/evaluation/trace_case.py` prints a hand-verifiable trace for any case: the request
+  text, the parsed contribution terms and the regex that found them, every candidate with
+  its spend, metrics and efficiency, the greedy fill step by step with the budget remaining
+  after each, and the final split. It halts on a parsed value absent from its source text,
+  a negative remaining budget, or a constraint marked as met whose value is outside the
+  limit. It narrates the real pipeline and halts if its walk disagrees with what
+  `plan.allocate` produced, so the trace cannot drift from the code it describes.
 
 ## Running it
 
@@ -71,6 +78,7 @@ python code/main.py --sample             # 37 sample requests  -> sample_run.csv
 python code/evaluation/compare_samples.py # sample run vs the published worked plans
 python code/evaluation/main.py           # six evals -> evaluation.md, eval_results.json, validation_report.csv
 python code/evaluation/test_checks.py    # negative tests for the six checks
+python code/evaluation/trace_case.py case_36 case_59   # step-by-step allocation trace
 ```
 
 Requires Python 3 and its standard library only.
@@ -81,6 +89,9 @@ All 500 scored cases pass all six checks. The full run takes about 0.8 s on one 
 
 Two cases are fully unallocated by design: one where every variant sits at 93% against a
 `>= 94%` floor, and one where neither reservation pays back its price.
+
+All 16 cases in the two families without a published worked plan (6 inline-contribution,
+10 reservation) have been traced step by step with no halt condition triggered.
 
 ### Known limits
 
