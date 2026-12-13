@@ -1,4 +1,7 @@
 """Compose the narrative output columns from the retrieved evidence."""
+import sqlite3
+from collections.abc import Sequence
+from typing import Any
 import re
 
 import creative_vision
@@ -6,11 +9,11 @@ import intent
 import tools
 
 
-def _ms(value):
+def _ms(value: Any) -> str:
     return "%02d:%02d" % (int(value) // 60000, (int(value) % 60000) // 1000)
 
 
-def _first_sentence(text, limit=240):
+def _first_sentence(text: str | None, limit: int = 240) -> str | None:
     if not text:
         return None
     parts = re.split(r"(?<=[.!?])\s", text.strip())
@@ -18,8 +21,17 @@ def _first_sentence(text, limit=240):
     return out[:limit]
 
 
-def comparisons(con, candidates, allocations, request, as_of, delivery_ids,
-                feasibility=None, arms=2, arms_basis=None):
+def comparisons(
+        con: sqlite3.Connection,
+        candidates: list[dict[str, Any]],
+        allocations: list[dict[str, Any]],
+        request: dict[str, Any],
+        as_of: str,
+        delivery_ids: Sequence[str],
+        feasibility: dict[str, Any] | None = None,
+        arms: int = 2,
+        arms_basis: str | None = None,
+) -> list[dict[str, Any]]:
     """Completed comparisons visible at the cutoff, plus one proposed follow-up test.
 
     `arms` is the arm count the records support, derived by the caller. The proposed
@@ -87,7 +99,12 @@ def comparisons(con, candidates, allocations, request, as_of, delivery_ids,
     return out
 
 
-def _fit_arms(proposed, arms, arms_basis, request):
+def _fit_arms(
+        proposed: dict[str, Any],
+        arms: int,
+        arms_basis: str | None,
+        request: dict[str, Any],
+) -> dict[str, Any]:
     """Reconcile the design's arms with the arm count the records support.
 
     The design is a control against each change the request names, so its arm count is
@@ -121,7 +138,12 @@ def _fit_arms(proposed, arms, arms_basis, request):
     return proposed
 
 
-def _apply_directive(proposed, asked, request, op):
+def _apply_directive(
+        proposed: dict[str, Any],
+        asked: dict[str, Any],
+        request: dict[str, Any],
+        op: str,
+) -> None:
     """Make the proposed test answer the question the request actually asked.
 
     Only the parts the request names are overridden. What a request names is the change
@@ -154,7 +176,13 @@ def _apply_directive(proposed, asked, request, op):
     proposed["asked_for"] = "parsed from the request text"
 
 
-def creative_recommendations(con, candidates, allocations, as_of, peer=None):
+def creative_recommendations(
+        con: sqlite3.Connection,
+        candidates: list[dict[str, Any]],
+        allocations: list[dict[str, Any]],
+        as_of: str,
+        peer: dict[str, Any] | None = None,
+) -> list[dict[str, Any]]:
     """Keep/edit advice for the top funded placements, cited to a segment or line of copy."""
     by_pair = {(c["ad_variant_id"], c["scope_id"]): c for c in candidates}
     recs, seen = [], set()
@@ -193,7 +221,7 @@ def creative_recommendations(con, candidates, allocations, as_of, peer=None):
     return recs
 
 
-def _add_visual_evidence(rec, media_path):
+def _add_visual_evidence(rec: dict[str, Any], media_path: str | None) -> None:
     """Fold what the asset actually shows into the recommendation already made.
 
     The caption adds to the drop-off or copy reasoning, it never replaces it: the
@@ -211,7 +239,15 @@ def _add_visual_evidence(rec, media_path):
         rec["visual_evidence"] = "asset unavailable for inspection"
 
 
-def evidence_refs(request, candidates, allocations, skipped, comparisons_out, recs, ad_limits):
+def evidence_refs(
+        request: dict[str, Any],
+        candidates: list[dict[str, Any]],
+        allocations: list[dict[str, Any]],
+        skipped: list[dict[str, Any]],
+        comparisons_out: list[dict[str, Any]],
+        recs: list[dict[str, Any]],
+        ad_limits: list[dict[str, Any]],
+) -> list[dict[str, Any]]:
     """Every source the plan leans on, with the claim it supports."""
     refs = [{"source_id": request["case_id"],
              "detail": "$%s budget, %s objective, %s %s %s%% limit" % (
@@ -253,7 +289,14 @@ def evidence_refs(request, candidates, allocations, skipped, comparisons_out, re
     return out
 
 
-def rationale(request, allocations, unallocated, fundable, skipped, goal=None):
+def rationale(
+        request: dict[str, Any],
+        allocations: list[dict[str, Any]],
+        unallocated: float,
+        fundable: list[dict[str, Any]],
+        skipped: list[dict[str, Any]],
+        goal: str | None = None,
+) -> str:
     """Plain explanation of how the plan fits goal, budget and the secondary limit.
 
     `goal` is the objective in the client's own words, from their campaign brief, so the
@@ -289,7 +332,7 @@ def rationale(request, allocations, unallocated, fundable, skipped, goal=None):
     return text
 
 
-def selfcheck():
+def selfcheck() -> None:
     """The design's arm count must follow the evidence, and say so when it cannot."""
     request = {"objective": "cost_per_outcome", "secondary_metric": "refund_rate",
                "secondary_limit_pct": "5"}

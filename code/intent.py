@@ -8,6 +8,8 @@ Three inputs the plan previously ignored:
 * peer ads, which are benchmarks and never candidates -- they deliver only into
   unscoped placements, so they can never be funded by construction.
 """
+import sqlite3
+from typing import Any
 import re
 
 import metrics
@@ -26,7 +28,7 @@ _CONDITION = re.compile(r"only if\s+([^.?]+)", re.I)
 _GENERIC = re.compile(r"\btests?\s+on\s+the\s+rollout-ready\s+creative", re.I)
 
 
-def directive(question):
+def directive(question: str | None) -> dict[str, Any] | None:
     """The hypothesis the request asked for, or None when it names none.
 
     Returns the clause as written, not a paraphrase, so the proposed comparison can be
@@ -57,7 +59,7 @@ _BRIEF_TITLE = re.compile(r"^#\s*(.+?)\s*[·|]\s*(.+?)\s*$", re.M)
 _BRIEF_ABOUT = re.compile(r"##\s*What the campaign is about\s*\n+(.+?)\n", re.S)
 
 
-def brief_goal(campaign_id):
+def brief_goal(campaign_id: str) -> tuple[str | None, str | None]:
     """(goal, about) from the client's own brief, or (None, None) when it has neither."""
     brief = tools.get_campaign_brief(campaign_id)
     if not brief:
@@ -68,7 +70,7 @@ def brief_goal(campaign_id):
             re.sub(r"\s+", " ", about.group(1)).strip() if about else None)
 
 
-def _detail(ad):
+def _detail(ad: dict[str, Any]) -> str:
     """Name the field the quoted creative detail came from, so the citation is checkable."""
     for field, label in (("cta", "call to action"), ("ad_copy", "ad copy")):
         value = (ad.get(field) or "").strip()
@@ -77,7 +79,7 @@ def _detail(ad):
     return "creative text is not recorded"
 
 
-def peer_benchmark(con, request, as_of):
+def peer_benchmark(con: sqlite3.Connection, request: dict[str, Any], as_of: str) -> dict[str, Any] | None:
     """The best peer result on this client's own qualifying outcome, or None.
 
     Peer ads sit in the same campaign under a different brand and deliver only into
@@ -113,7 +115,7 @@ def peer_benchmark(con, request, as_of):
     return best
 
 
-def selfcheck():
+def selfcheck() -> None:
     """The directive parser is the load-bearing new logic; prove what it does and does not match."""
     assert directive("Propose a test that gives buyers a size cue earlier.")["hypothesis"] == \
         "gives buyers a size cue earlier"

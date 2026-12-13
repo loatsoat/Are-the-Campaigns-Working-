@@ -1,4 +1,6 @@
 """Turn retrieved evidence into one campaign plan per scored request."""
+import sqlite3
+from typing import Any
 import re
 
 import metrics
@@ -16,7 +18,7 @@ _LIMIT_VALUE = re.compile(r"[Cc]ontribution is \$([0-9]+(?:\.[0-9]+)?) per quali
 _RESERVATION = "full-budget alternatives"
 
 
-def contribution_terms(request, ad_limits):
+def contribution_terms(request: dict[str, Any], ad_limits: list[dict[str, Any]]) -> dict[str, Any]:
     """Signed contribution per qualifying outcome, by ad, where the request publishes one."""
     terms = {}
     for limit in ad_limits:
@@ -28,21 +30,26 @@ def contribution_terms(request, ad_limits):
     return terms
 
 
-def _f(value, default=None):
+def _f(value: Any, default: float | None = None) -> float | None:
     try:
         return float(value)
     except (TypeError, ValueError):
         return default
 
 
-def _ad_cap(ad_limits, ad_id, scope_id):
+def _ad_cap(ad_limits: list[dict[str, Any]], ad_id: str, scope_id: str) -> float | None:
     """Per-ad-and-placement spend ceiling from ad_limits, if one is in force."""
     caps = [l["max_spend_usd"] for l in ad_limits
             if l["scope_id"] == scope_id and l["ad_id"] == ad_id and l["max_spend_usd"] is not None]
     return min(caps) if caps else None
 
 
-def build_candidates(con, request, scopes, as_of):
+def build_candidates(
+        con: sqlite3.Connection,
+        request: dict[str, Any],
+        scopes: list[dict[str, Any]],
+        as_of: str,
+) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
     """One candidate per (ad, eligible placement) that actually delivered by the cutoff."""
     scope_by_id = {s["scope_id"]: s for s in scopes}
     eligible = [s["scope_id"] for s in scopes if s["eligible"]]
@@ -87,7 +94,10 @@ def build_candidates(con, request, scopes, as_of):
     return out, ad_limits
 
 
-def apply_reservation_terms(request, candidates):
+def apply_reservation_terms(
+        request: dict[str, Any],
+        candidates: list[dict[str, Any]],
+) -> list[dict[str, Any]]:
     """Reservation requests book one full-budget placement instead of splitting the budget.
 
     The request states the arithmetic: project whole qualifying outcomes by multiplying the
@@ -110,7 +120,7 @@ def apply_reservation_terms(request, candidates):
     return candidates
 
 
-def _rank_key(objective, c):
+def _rank_key(objective: str, c: dict[str, Any]) -> float:
     """Lower sorts first. net_value is ranked per dollar of observed spend, which is how
     the client compares placements that ran on different budgets."""
     value = c["primary"]["value"]
@@ -121,7 +131,10 @@ def _rank_key(objective, c):
     return -value
 
 
-def allocate(request, candidates):
+def allocate(
+        request: dict[str, Any],
+        candidates: list[dict[str, Any]],
+) -> tuple[list[dict[str, Any]], float, list[dict[str, Any]], list[dict[str, Any]]]:
     """Greedy allocation: best supported option first, never past a limit or the budget.
 
     A candidate is fundable only with a confirmed primary value and a secondary metric

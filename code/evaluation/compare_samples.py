@@ -1,4 +1,5 @@
 """Phase 6: compare the agent's sample run against the published worked plans."""
+from typing import Any
 import csv
 import json
 import os
@@ -11,22 +12,22 @@ ROOT = next((b for b in (os.path.dirname(os.path.dirname(_HERE)), os.path.dirnam
             os.path.dirname(os.path.dirname(_HERE)))
 
 
-def _rows(path):
+def _rows(path: str) -> dict[str, Any]:
     with open(path, newline="", encoding="utf-8") as fh:
         return {r["case_id"]: r for r in csv.DictReader(fh)}
 
 
-def _allocs(row):
+def _allocs(row: dict[str, Any]) -> list[tuple[str, str, float]]:
     return sorted((a["ad_variant_id"], a["scope"]["scope_id"], float(a["allocation_usd"]))
                   for a in json.loads(row["allocations_json"]))
 
 
-def _metrics(row):
+def _metrics(row: dict[str, Any]) -> dict[str, Any]:
     return {(m["ad_variant_id"], m["scope"]["scope_id"]): m
             for m in json.loads(row["decision_metrics_json"])}
 
 
-def main():
+def main() -> int:
     expected = _rows(os.path.join(ROOT, "dataset", "sample_output.csv"))
     actual = _rows(os.path.join(ROOT, "sample_run.csv"))
     exact = metric_entries = metric_agree = 0

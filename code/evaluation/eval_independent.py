@@ -14,6 +14,8 @@ Evidence is point-in-time: reported_on <= as_of and (settles_on is null or
 settles_on <= as_of); per delivery the latest visible report supersedes earlier
 ones (restatement, never accumulation).
 """
+from collections.abc import Sequence
+from typing import Any
 
 import csv
 import json
@@ -25,7 +27,7 @@ import sys
 HERE = os.path.dirname(os.path.abspath(__file__))
 
 
-def _find_dataset():
+def _find_dataset() -> str:
     """Deliberately duplicated from tools.py: this file imports nothing from the planner."""
     for base in (os.path.dirname(os.path.dirname(HERE)), os.path.dirname(HERE), os.getcwd()):
         found = os.path.join(base, "dataset")
@@ -43,7 +45,7 @@ RE_INLINE = re.compile(r"\$\s*([\d.]+)\s*(?:per qualifying unit\s*)?for (ad_\d+)
 RE_RESERVE = re.compile(r"[Cc]ontribution is \$\s*([\d.]+) per qualifying")
 
 
-def db():
+def db() -> sqlite3.Connection:
     con = sqlite3.connect(":memory:")
     for name in (
         "case_scopes", "delivery_report", "outcome_reports",
@@ -54,13 +56,13 @@ def db():
     return con
 
 
-def visible(reported_on, settles_on, as_of):
+def visible(reported_on: str | None, settles_on: str | None, as_of: str) -> bool:
     if not reported_on or reported_on > as_of:
         return False
     return not settles_on or settles_on <= as_of
 
 
-def deliveries(con, scope_id, ad_id, as_of):
+def deliveries(con: sqlite3.Connection, scope_id: str, ad_id: str, as_of: str) -> list[str]:
     """Raw join path: scope + ad, spend above zero, delivered by the cutoff."""
     return [
         r["delivery_id"]
@@ -72,14 +74,14 @@ def deliveries(con, scope_id, ad_id, as_of):
     ]
 
 
-def spend(con, ids):
+def spend(con: sqlite3.Connection, ids: Sequence[str]) -> float:
     if not ids:
         return 0.0
     q = "SELECT SUM(spend_usd) s FROM delivery_report.delivery_report WHERE delivery_id IN (%s)"
     return con.execute(q % ",".join("?" * len(ids)), ids).fetchone()["s"] or 0.0
 
 
-def latest(rows, as_of):
+def latest(rows: list[dict[str, Any]], as_of: str) -> dict[str, Any]:
     """One winner per delivery: the newest report visible at as_of."""
     best = {}
     for r in rows:
@@ -91,7 +93,7 @@ def latest(rows, as_of):
     return best
 
 
-def in_flight(rows, as_of):
+def in_flight(rows: list[dict[str, Any]], as_of: str) -> bool:
     """True when some report was filed by the cutoff but had not settled.
 
     The contract calls that result "still expected" -- pending -- and reserves
@@ -103,7 +105,7 @@ def in_flight(rows, as_of):
                and r["reported_on"] and r["reported_on"] <= as_of for r in rows)
 
 
-def outcomes(con, ids, event, as_of):
+def outcomes(con: sqlite3.Connection, ids: Sequence[str], event: str, as_of: str) -> tuple[float | None, str]:
     """(count, status). None count means the latest visible report has no number yet."""
     if not ids:
         return None, "unavailable"
@@ -116,7 +118,12 @@ def outcomes(con, ids, event, as_of):
     return sum(r["count"] for r in best.values()), "confirmed"
 
 
-def secondary(con, ids, metric, as_of):
+def secondary(
+        con: sqlite3.Connection,
+        ids: Sequence[str],
+        metric: str,
+        as_of: str,
+) -> tuple[float | None, str]:
     if not ids or not metric:
         return None, "unavailable"
     q = ("SELECT delivery_id, numerator, denominator, reported_on, settles_on "
@@ -132,7 +139,12 @@ def secondary(con, ids, metric, as_of):
     return round(100.0 * num / den, 2), "confirmed"
 
 
-def contribution(con, req, ad_id, scope_ids):
+def contribution(
+        con: sqlite3.Connection,
+        req: dict[str, Any],
+        ad_id: str,
+        scope_ids: Sequence[str],
+) -> float | None:
     """Signed contribution per qualifying unit, from whichever source states it."""
     if req["outcome_value_usd"]:
         return float(req["outcome_value_usd"])
@@ -148,13 +160,13 @@ def contribution(con, req, ad_id, scope_ids):
     return None
 
 
-def meets(value, operator, limit):
+def meets(value: float | None, operator: str, limit: float) -> bool | None:
     if value is None or limit is None:
         return None
     return value <= limit if operator == "<=" else value >= limit
 
 
-def main():
+def main() -> int:
     con = db()
     reqs = {r["case_id"]: r for r in csv.DictReader(
         open(os.path.join(DATA, "marketing_requests.csv"), encoding="utf-8"))}
@@ -251,9 +263,9 @@ def main():
     return 0
 
 
-def selfcheck():
+def selfcheck() -> None:
     """The restatement rule is the only non-obvious logic here; prove it fires."""
-    def row(d, rep, settles, n):
+    def row(d: str, rep: str, settles: str | None, n: float) -> dict[str, Any]:
         return {"delivery_id": d, "reported_on": rep, "settles_on": settles, "count": n}
 
     rows = [row("d1", "2026-06-14", "2026-06-21", None),

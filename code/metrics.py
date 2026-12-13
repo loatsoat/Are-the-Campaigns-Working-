@@ -1,17 +1,24 @@
 """Primary and secondary metric reconstruction from delivery-level records."""
+from typing import Any
 import tools
 
 OUTCOME_STAGE = "outcome"
 
 
-def _num(value):
+def _num(value: Any) -> float | None:
     try:
         return float(value)
     except (TypeError, ValueError):
         return None
 
 
-def primary_metric(objective, spend, outcomes, outcome_value_usd, incentive_cost_usd):
+def primary_metric(
+        objective: str,
+        spend: float,
+        outcomes: float | None,
+        outcome_value_usd: Any,
+        incentive_cost_usd: Any,
+) -> tuple[str, float | None, str]:
     """Return (name, value, unit) for the client's metric to optimise.
 
     An undefined metric returns None, never a guessed number: outcomes is None when
@@ -32,7 +39,7 @@ def primary_metric(objective, spend, outcomes, outcome_value_usd, incentive_cost
     raise ValueError("unknown objective %r" % objective)
 
 
-def better(objective, a, b):
+def better(objective: str, a: float | None, b: float | None) -> bool:
     """True when a is a better primary value than b."""
     if a is None:
         return False
@@ -41,7 +48,11 @@ def better(objective, a, b):
     return a < b if objective == "cost_per_outcome" else a > b
 
 
-def outcome_evidence(reports, success_event, as_of):
+def outcome_evidence(
+        reports: list[dict[str, Any]],
+        success_event: str,
+        as_of: str,
+) -> tuple[float | None, str, list[str]]:
     """Confirmed count for the client's qualifying outcome, plus the reports behind it.
 
     Returns (count, status, report_ids). Later reports for the same delivery supersede
@@ -72,7 +83,13 @@ def outcome_evidence(reports, success_event, as_of):
             [r["report_id"] for r in usable])
 
 
-def secondary_evidence(reports, metric, operator, limit_pct, as_of):
+def secondary_evidence(
+        reports: list[dict[str, Any]],
+        metric: str,
+        operator: str,
+        limit_pct: Any,
+        as_of: str,
+) -> tuple[dict[str, Any], list[str]]:
     """Rate in percent for the client's protected metric, with its limit check."""
     latest, pending = {}, False
     for r in reports:

@@ -17,6 +17,7 @@ Five categories, ten cases each:
 
 Each case reports expected and actual. A mismatch is reported, not fixed.
 """
+from typing import Any
 import json
 import os
 import sys
@@ -34,7 +35,13 @@ import tools
 ROOT = tools.ROOT
 
 
-def request(case_id, budget, objective="cost_per_outcome", question="", limit=5.0):
+def request(
+        case_id: str,
+        budget: float,
+        objective: str = 'cost_per_outcome',
+        question: str = '',
+        limit: float = 5.0,
+) -> dict[str, Any]:
     return {"case_id": case_id, "budget_usd": str(budget), "objective": objective,
             "question": question, "as_of": "2026-06-30", "success_event": "signup",
             "secondary_metric": "refund_rate", "secondary_operator": "<=",
@@ -43,8 +50,18 @@ def request(case_id, budget, objective="cost_per_outcome", question="", limit=5.
             "decision_deadline": "2026-07-31"}
 
 
-def candidate(ad, scope, spend, outcomes, ad_cap=None, scope_cap=None,
-              meets=True, value=None, status="confirmed", name="cost_per_outcome"):
+def candidate(
+        ad: str,
+        scope: str,
+        spend: float,
+        outcomes: float | None,
+        ad_cap: float | None = None,
+        scope_cap: float | None = None,
+        meets: bool = True,
+        value: float | None = None,
+        status: str = 'confirmed',
+        name: str = 'cost_per_outcome',
+) -> dict[str, Any]:
     """One (ad, placement) the allocator may fund, with its evidence already settled."""
     if value is None:
         value = round(spend / outcomes, 2) if outcomes else None
@@ -59,13 +76,13 @@ def candidate(ad, scope, spend, outcomes, ad_cap=None, scope_cap=None,
             "ad": {"ad_id": ad}, "scope": {"scope_id": scope}}
 
 
-def money(value):
+def money(value: float) -> float | int:
     """The allocator writes whole dollars as ints; compare the same way."""
     value = round(float(value), 2)
     return int(value) if value == int(value) else value
 
 
-def run(case):
+def run(case: dict[str, Any]) -> dict[str, Any]:
     """Run the allocator and describe what it did in the same shape as the expectation."""
     allocations, unallocated, _fundable, skipped = plan.allocate(case["request"],
                                                                  [dict(c) for c in case["candidates"]])
@@ -82,7 +99,7 @@ def run(case):
     return case
 
 
-def zero_budget():
+def zero_budget() -> list[dict[str, Any]]:
     """A budget of nothing funds nothing, and must not invent or owe a dollar."""
     out = []
     for i in range(10):
@@ -96,7 +113,7 @@ def zero_budget():
     return out
 
 
-def all_blocked():
+def all_blocked() -> list[dict[str, Any]]:
     """A breached or unsettled limit is not a bargain, whatever the cost per outcome."""
     out = []
     for i in range(10):
@@ -120,7 +137,7 @@ def all_blocked():
     return out
 
 
-def exact_tie():
+def exact_tie() -> list[dict[str, Any]]:
     """Identical efficiency to ten decimals. The tie-break is documented: ad id, then scope."""
     out = []
     for i in range(10):
@@ -150,7 +167,7 @@ def exact_tie():
     return out
 
 
-def cap_below_budget():
+def cap_below_budget() -> list[dict[str, Any]]:
     """One placement, a cap under the budget: the cap binds and the rest is unallocated."""
     out = []
     for i in range(10):
@@ -167,7 +184,7 @@ def cap_below_budget():
     return out
 
 
-def shared_placement_cap():
+def shared_placement_cap() -> list[dict[str, Any]]:
     """Three variants, one placement budget. Each allocation must draw the shared cap down."""
     out = []
     for i in range(10):
@@ -197,7 +214,7 @@ def shared_placement_cap():
     return out
 
 
-def main():
+def main() -> int:
     cases = (zero_budget() + all_blocked() + exact_tie() + cap_below_budget()
              + shared_placement_cap())
     results = [run(c) for c in cases]

@@ -159,7 +159,7 @@ UNAVAILABLE_VIDEO = ("Video asset -- frame extraction unavailable (no ffmpeg). "
                      "Recommendation based on drop-off data only.")
 
 
-def caption(media_path):
+def caption(media_path: str | None) -> str | None:
     """Caption for an asset, or None when it is a video or was not inspected.
 
     media_path may list several frames, one per line; the first is the primary asset.
@@ -169,5 +169,5 @@ def caption(media_path):
     return CAPTIONS.get(media_path.split("\n")[0].strip())
 
 
-def is_video(media_path):
+def is_video(media_path: str | None) -> bool:
     return bool(media_path) and media_path.split("\n")[0].strip().lower().endswith(".mp4")

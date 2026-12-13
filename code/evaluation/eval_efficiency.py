@@ -33,6 +33,8 @@ between allocations and not a forecast of outcomes.
     py -3 code/evaluation/eval_efficiency.py
     py -3 code/evaluation/eval_efficiency.py --selfcheck
 """
+from typing import Any
+import sqlite3
 import csv
 import json
 import os
@@ -52,7 +54,7 @@ MIN_OUTCOMES = re.compile(r"at least (\d+) confirmed outcomes", re.I)
 csv.field_size_limit(10 ** 7)
 
 
-def rate(objective, c):
+def rate(objective: str, c: dict[str, Any]) -> float:
     """Objective gained per dollar allocated, from what the placement has shown."""
     spend = c["spend_usd"]
     if not spend:
@@ -64,7 +66,7 @@ def rate(objective, c):
     return c["outcomes"] / float(spend)
 
 
-def fundable(request, candidates):
+def fundable(request: dict[str, Any], candidates: list[dict[str, Any]]) -> list[dict[str, Any]]:
     """The placements the contract allows to be funded, and why each other one is out.
 
     Derived from the request and the records, not from the plan: eligibility, a settled
@@ -89,7 +91,12 @@ def fundable(request, candidates):
     return allowed
 
 
-def room(c, scope_spent, allocated, scope_credit=0.0):
+def room(
+        c: dict[str, Any],
+        scope_spent: dict[str, float],
+        allocated: dict[tuple[str, str], float],
+        scope_credit: float = 0.0,
+) -> float:
     """Dollars this placement could still take, given what is already committed.
 
     scope_credit is money about to be freed inside the same placement by a transfer.
@@ -106,17 +113,20 @@ def room(c, scope_spent, allocated, scope_credit=0.0):
     return min(caps) if caps else float("inf")
 
 
-def key(c):
+def key(c: dict[str, Any]) -> tuple[str, str]:
     return (c["ad_variant_id"], c["scope_id"])
 
 
-def value_of(objective, allowed, allocated):
+def value_of(objective: str, allowed: list[dict[str, Any]], allocated: dict[tuple[str, str], float]) -> float:
     """The objective the allocation projects: dollars times the rate they buy."""
     rates = {key(c): rate(objective, c) for c in allowed}
     return sum(amount * rates[k] for k, amount in allocated.items() if rates.get(k))
 
 
-def optimise(request, allowed):
+def optimise(
+        request: dict[str, Any],
+        allowed: list[dict[str, Any]],
+) -> tuple[dict[tuple[str, str], float], float]:
     """Fill the budget best-rate first -- written here, not called from the solution.
 
     Independent of the planner's own ordering and tie-breaks. For a divisible budget and
@@ -141,7 +151,11 @@ def optimise(request, allowed):
     return allocated, round(left, 2)
 
 
-def improve(request, allowed, allocated):
+def improve(
+        request: dict[str, Any],
+        allowed: list[dict[str, Any]],
+        allocated: dict[tuple[str, str], float],
+) -> str | None:
     """Any transfer between two placements that raises the objective, or None.
 
     Assumes nothing about how the plan was built: it tries moving money out of each
@@ -177,7 +191,7 @@ def improve(request, allowed, allocated):
     return None
 
 
-def check(con, request, row):
+def check(con: sqlite3.Connection, request: dict[str, Any], row: dict[str, Any]) -> dict[str, Any]:
     """Verdict for one case: optimal, suboptimal with the better move, or declined."""
     case = request["case_id"]
     objective = request["objective"]
@@ -279,7 +293,7 @@ def check(con, request, row):
     return out
 
 
-def main():
+def main() -> int:
     con = independent.connect()
     with open(os.path.join(independent.DATA, "marketing_requests.csv"), newline="",
               encoding="utf-8") as fh:
@@ -311,9 +325,11 @@ def main():
     return 1 if counts.get("suboptimal") else 0
 
 
-def selfcheck():
+def selfcheck() -> None:
     """Prove each check fires, on hand-built cases with a known right answer."""
-    def cand(ad, scope, spend, outcomes, cap=None, scope_cap=None, value=1.0):
+    def cand(ad: str, scope: str, spend: float, outcomes: float | None,
+             cap: float | None = None, scope_cap: float | None = None,
+             value: float = 1.0) -> dict[str, Any]:
         return {"ad_variant_id": ad, "scope_id": scope, "spend_usd": spend,
                 "outcomes": outcomes, "ad_cap_usd": cap, "scope_cap_usd": scope_cap,
                 "primary": {"name": "cost_per_outcome", "value": value,

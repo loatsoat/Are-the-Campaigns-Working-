@@ -26,7 +26,7 @@ csv.field_size_limit(10 ** 7)
 OUT = os.path.join(HERE, "traces")
 
 
-def main():
+def main() -> int:
     os.makedirs(OUT, exist_ok=True)
     path = os.path.join(tools.ROOT, "dataset", "marketing_requests.csv")
     with open(path, newline="", encoding="utf-8") as fh:

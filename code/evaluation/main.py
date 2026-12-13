@@ -4,6 +4,9 @@ Usage:
     py -3 code/evaluation/main.py                  # evaluates output.csv
     py -3 code/evaluation/main.py --submission sample_run.csv --requests dataset/sample_marketing_requests.csv
 """
+from collections.abc import Sequence
+from typing import Any
+import sqlite3
 import argparse
 import csv
 import datetime
@@ -32,7 +35,7 @@ CHECKS = ["budget_balance", "constraint_compliance", "evidence_backing",
           "comparison_validity", "completeness", "test_feasibility"]
 
 
-def _f(value, default=0.0):
+def _f(value: Any, default: float = 0.0) -> float:
     try:
         return float(value)
     except (TypeError, ValueError):
@@ -55,7 +58,7 @@ _WORDS = {"one": 1, "two": 2, "three": 3, "four": 4, "five": 5,
           "six": 6, "seven": 7, "eight": 8, "nine": 9, "ten": 10}
 
 
-def _quote_terms(reasons, as_of):
+def _quote_terms(reasons: Sequence[str], as_of: str) -> tuple[str | None, str | None, int | None]:
     """Start date and review days from the authoritative quote, or None if there is none."""
     row = next((r for r in reasons if _QUOTE_ROW.search(r)), None)
     if not row:
@@ -82,7 +85,7 @@ def _quote_terms(reasons, as_of):
     return row, day, days
 
 
-def _quote_prices(row, arms):
+def _quote_prices(row: dict[str, Any], arms: int) -> dict[str, float]:
     """{slot name: the only price the quote's own words allow}, or None if it states none.
 
     This is exact arithmetic, not a plausibility test: a figure that merely happens to
@@ -106,7 +109,15 @@ def _quote_prices(row, arms):
 
 
 
-def _check_slots(carriers, reasons, request, available, unallocated, arms, arms_basis):
+def _check_slots(
+        carriers: Sequence[str],
+        reasons: Sequence[str],
+        request: dict[str, Any],
+        available: float,
+        unallocated: float,
+        arms: int,
+        arms_basis: str | None,
+) -> list[str]:
     """Verdicts for a slot-quote case: arithmetic, each verdict, and the budget invariant."""
     quote = _quote_terms(reasons, request["as_of"])
     if quote is None:
@@ -166,7 +177,12 @@ def _check_slots(carriers, reasons, request, available, unallocated, arms, arms_
 
 
 
-def evaluate_case(con, request, row, header_ok):
+def evaluate_case(
+        con: sqlite3.Connection,
+        request: dict[str, Any],
+        row: dict[str, Any],
+        header_ok: bool,
+) -> tuple[dict[str, Any], list[dict[str, Any]] | None]:
     """Run the five checks for one case. Returns {check: (passed, note)}."""
     as_of = request["as_of"]
     budget = _f(request["budget_usd"])
@@ -366,7 +382,7 @@ def evaluate_case(con, request, row, header_ok):
     return result, candidates
 
 
-def main():
+def main() -> None:
     ap = argparse.ArgumentParser()
     ap.add_argument("--submission", default=os.path.join(ROOT, "output.csv"))
     ap.add_argument("--requests", default=os.path.join(ROOT, "dataset", "marketing_requests.csv"))
@@ -416,7 +432,7 @@ def main():
     print(json.dumps(summary, indent=2))
 
 
-def write_markdown(summary, verdicts):
+def write_markdown(summary: dict[str, Any], verdicts: list[dict[str, Any]]) -> None:
     path = os.path.join(HERE, "evaluation.md")
     with open(path, "w", encoding="utf-8", newline="\n") as fh:
         fh.write("# Evaluation\n\n")

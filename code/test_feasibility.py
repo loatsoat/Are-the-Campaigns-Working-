@@ -5,6 +5,8 @@ both arms plus any one-time fee. The budget available for a test is what is left
 the rollout allocations -- and never reduces `unallocated_budget_usd`, which the
 contract computes from the rollout allocations alone.
 """
+from collections.abc import Sequence
+from typing import Any
 import datetime
 import re
 
@@ -31,18 +33,18 @@ _ARM_WORDS = {"two": 2, "three": 3, "four": 4, "five": 5}
 DESIGN_ARMS = 2  # the design this solution proposes: the funded creative and one edit
 
 
-def _money(text):
+def _money(text: str) -> float:
     return float(text.replace(",", ""))
 
 
-def _date(value):
+def _date(value: str | None) -> datetime.date | None:
     try:
         return datetime.date.fromisoformat(value)
     except (TypeError, ValueError):
         return None
 
 
-def review_date(question, as_of):
+def review_date(question: str | None, as_of: str | None) -> str | None:
     """The date the request names for having a result, or None when it names none.
 
     Requests write the month and day without a year, so the year is taken from the
@@ -65,7 +67,7 @@ def review_date(question, as_of):
     return found
 
 
-def stated_arms(text):
+def stated_arms(text: str | None) -> int | None:
     """An arm count written in the text, or None when the text states none."""
     found = _STATED_ARMS.search(text or "")
     if not found:
@@ -80,7 +82,11 @@ def stated_arms(text):
     return count if count >= 2 else None
 
 
-def arm_count(request, comparisons=(), design_arms=DESIGN_ARMS):
+def arm_count(
+        request: dict[str, Any],
+        comparisons: Sequence[dict[str, Any]] = (),
+        design_arms: int = DESIGN_ARMS,
+) -> tuple[int, str]:
     """(count, basis): how many arms the test is priced for, and where that came from.
 
     Preference order is strongest evidence first: a count the request states, then the
@@ -105,7 +111,7 @@ def arm_count(request, comparisons=(), design_arms=DESIGN_ARMS):
                          "is priced for the %d arms of the proposed design" % design_arms)
 
 
-def scan(request, comparisons=()):
+def scan(request: dict[str, Any], comparisons: Sequence[dict[str, Any]] = ()) -> dict[str, Any] | None:
     """Return the stated test prices, or None when the request publishes none."""
     arm = _PER_ARM.search(request["question"] or "")
     if not arm:
@@ -124,12 +130,18 @@ def scan(request, comparisons=()):
     }
 
 
-def settle_days(secondary_window_days, reporting_lag_days):
+def settle_days(secondary_window_days: Any, reporting_lag_days: Any) -> int:
     """Calendar days for a test arm to deliver, be measured, and be reported."""
     return int(secondary_window_days) + int(reporting_lag_days)
 
 
-def assess(request, terms, allocated_usd, secondary_window_days, reporting_lag_days):
+def assess(
+        request: dict[str, Any],
+        terms: dict[str, Any],
+        allocated_usd: float,
+        secondary_window_days: Any,
+        reporting_lag_days: Any,
+) -> dict[str, Any]:
     """Cost and timing verdict for a proposed test, given the rollout already recommended."""
     budget = float(request["budget_usd"])
     available = round(budget - allocated_usd, 2)
@@ -203,11 +215,16 @@ _HAS = re.compile(r"has\s+(\d+)\s+a(?:pproved|vailable)", re.I)
 _DELIVERS = re.compile(r"(?:can\s+)?deliver(?:s)?\s+(\d+)\s+per arm per day", re.I)
 
 
-def _int(value):
+def _int(value: Any) -> int:
     return _WORD_NUMBERS.get(str(value).lower()) or int(value)
 
 
-def slot_terms(reasons, as_of, arms=DESIGN_ARMS, arms_basis=None):
+def slot_terms(
+        reasons: Sequence[str],
+        as_of: str,
+        arms: int = DESIGN_ARMS,
+        arms_basis: str | None = None,
+) -> dict[str, Any] | None:
     """Parse the signed test quote out of a case's ad_limits reasons.
 
     `reasons` is every reason string for the case. Returns the start date, review days
@@ -262,7 +279,7 @@ def slot_terms(reasons, as_of, arms=DESIGN_ARMS, arms_basis=None):
             "arms": arms, "arms_basis": arms_basis}
 
 
-def assess_slots(request, terms, allocated_usd):
+def assess_slots(request: dict[str, Any], terms: dict[str, Any], allocated_usd: float) -> dict[str, Any]:
     """Choose the largest bookable slot, or say what would have to change.
 
     A slot is bookable only if its population covers what every arm needs, its result
@@ -332,7 +349,7 @@ def assess_slots(request, terms, allocated_usd):
     return out
 
 
-def _remedy(options, review):
+def _remedy(options: list[dict[str, Any]], review: Any) -> str:
     """What the request asks for when nothing fits: the inventory or timing change needed."""
     parts = []
     for o in options:
@@ -347,7 +364,7 @@ def _remedy(options, review):
     return "; ".join(parts) or "no stated change makes a slot bookable"
 
 
-def selfcheck():
+def selfcheck() -> None:
     """The parser must read the authoritative quote and ignore superseded rows."""
     # the arm count is evidence, never a constant
     assert stated_arms("we want a three-arm test") == 3

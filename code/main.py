@@ -4,6 +4,8 @@ Usage:
     py -3 code/main.py                      # full run -> output.csv at the repo root
     py -3 code/main.py --sample             # sample requests -> sample_run.csv
 """
+import sqlite3
+from typing import Any
 import argparse
 import csv
 import json
@@ -23,7 +25,7 @@ COLUMNS = ["case_id", "allocations_json", "unallocated_budget_usd", "decision_me
            "creative_recommendations_json", "comparisons_json", "evidence_refs_json", "rationale"]
 
 
-def plan_case(con, request):
+def plan_case(con: sqlite3.Connection, request: dict[str, Any]) -> dict[str, Any]:
     as_of = request["as_of"]
     scopes = tools.get_case_scopes(con, request["case_id"])
     candidates, ad_limits = plan.build_candidates(con, request, scopes, as_of)
@@ -88,7 +90,7 @@ def plan_case(con, request):
     }
 
 
-def run(requests_csv, out_csv, extraction_report=True):
+def run(requests_csv: str, out_csv: str, extraction_report: bool = True) -> list[dict[str, Any]]:
     con = tools.connect()
     tools.build_brief_index(con)
     with open(requests_csv, newline="", encoding="utf-8") as fh:
@@ -108,7 +110,7 @@ def run(requests_csv, out_csv, extraction_report=True):
     return rows
 
 
-def write_extraction_report(requests, rows, path):
+def write_extraction_report(requests: list[dict[str, Any]], rows: list[dict[str, Any]], path: str) -> str:
     """Counts and per-case extractions for the requests that publish test prices."""
     by_case = {r["case_id"]: r for r in rows}
     priced, dated = [], []
@@ -147,7 +149,7 @@ def write_extraction_report(requests, rows, path):
     return report
 
 
-def main():
+def main() -> None:
     ap = argparse.ArgumentParser()
     ap.add_argument("--sample", action="store_true", help="run the 37 sample requests instead")
     args = ap.parse_args()

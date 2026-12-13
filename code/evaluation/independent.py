@@ -14,6 +14,8 @@ spot-check and wrong for a checker that must produce a verdict for all 500 cases
 placement is scored on the reports that are visible, and `partial_window` records that
 some report was in flight. Both rules refuse to turn an unknown into a number.
 """
+from collections.abc import Sequence
+from typing import Any
 import datetime
 import os
 import re
@@ -47,7 +49,7 @@ MONTHS = ("january february march april may june july august september october "
 RE_REVIEW = re.compile(r"\b(%s)\s+(\d{1,2})\b" % "|".join(MONTHS), re.I)
 
 
-def connect():
+def connect() -> sqlite3.Connection:
     con = sqlite3.connect(":memory:")
     for name in DBS:
         con.execute("ATTACH ? AS %s" % name, (os.path.join(DATA, name + ".sqlite"),))
@@ -55,25 +57,25 @@ def connect():
     return con
 
 
-def _rows(con, sql, args=()):
+def _rows(con: sqlite3.Connection, sql: str, args: Sequence[Any] = ()) -> list[dict[str, Any]]:
     return [dict(r) for r in con.execute(sql, tuple(args))]
 
 
-def _f(value, default=None):
+def _f(value: Any, default: float | None = None) -> float | None:
     try:
         return float(value)
     except (TypeError, ValueError):
         return default
 
 
-def visible(reported_on, settles_on, as_of):
+def visible(reported_on: str | None, settles_on: str | None, as_of: str) -> bool:
     """A record is evidence only once reported and settled, both by the cutoff."""
     if not reported_on or reported_on > as_of:
         return False
     return not settles_on or settles_on <= as_of
 
 
-def review_date(question, as_of):
+def review_date(question: str | None, as_of: str | None) -> str | None:
     """The date the request names for a result, or None when it names none.
 
     No table carries this: the date is written in the request's own prose, and the
@@ -101,7 +103,11 @@ def review_date(question, as_of):
     return day
 
 
-def arm_count(con, request, delivery_ids):
+def arm_count(
+        con: sqlite3.Connection,
+        request: dict[str, Any],
+        delivery_ids: Sequence[str],
+) -> tuple[int, str]:
     """How many arms a test is priced for, re-derived here from the records.
 
     A per-arm price says the money is charged per arm and nothing about how many there
@@ -127,7 +133,7 @@ def arm_count(con, request, delivery_ids):
     return DESIGN_ARMS, "the proposed design's own arms"
 
 
-def test_price(request, arms=DESIGN_ARMS):
+def test_price(request: dict[str, Any], arms: int = DESIGN_ARMS) -> dict[str, Any] | None:
     """The per-arm media price the request text publishes, or None."""
     arm = RE_PER_ARM.search(request["question"] or "")
     if not arm:
@@ -139,12 +145,12 @@ def test_price(request, arms=DESIGN_ARMS):
             "estimated_cost_usd": round(per_arm * arms + one_time, 2)}
 
 
-def scopes(con, case_id):
+def scopes(con: sqlite3.Connection, case_id: str) -> list[dict[str, Any]]:
     return _rows(con, "SELECT scope_id, eligible, max_spend_usd FROM case_scopes.case_scopes "
                       "WHERE case_id = ? ORDER BY scope_id", (case_id,))
 
 
-def ad_limits(con, scope_ids, as_of):
+def ad_limits(con: sqlite3.Connection, scope_ids: Sequence[str], as_of: str) -> list[dict[str, Any]]:
     if not scope_ids:
         return []
     marks = ",".join("?" * len(scope_ids))
@@ -153,7 +159,7 @@ def ad_limits(con, scope_ids, as_of):
                  list(scope_ids) + [as_of, as_of])
 
 
-def ab_arms(con, delivery_ids, as_of):
+def ab_arms(con: sqlite3.Connection, delivery_ids: Sequence[str], as_of: str) -> dict[str, Any]:
     """{comparison_id: {arm_id}} for comparisons reported by the cutoff."""
     if not delivery_ids:
         return {}
@@ -170,7 +176,7 @@ def ab_arms(con, delivery_ids, as_of):
     return out
 
 
-def _latest(reports, as_of):
+def _latest(reports: list[dict[str, Any]], as_of: str) -> tuple[dict[str, Any], bool]:
     """One winner per delivery: the newest visible report, ties broken by report_id.
 
     Returns (winners, pending). pending is True when some report was filed by the cutoff
@@ -189,7 +195,12 @@ def _latest(reports, as_of):
     return best, pending
 
 
-def _outcomes(con, ids, event, as_of):
+def _outcomes(
+        con: sqlite3.Connection,
+        ids: Sequence[str],
+        event: str,
+        as_of: str,
+) -> tuple[float | None, str]:
     """(count, status, report_ids). An unknown count stays None: it is never zero."""
     marks = ",".join("?" * len(ids))
     reports = _rows(con, "SELECT report_id, delivery_id, count, reported_on, settles_on "
@@ -206,7 +217,14 @@ def _outcomes(con, ids, event, as_of):
             [r["report_id"] for r in usable])
 
 
-def _secondary(con, ids, metric, operator, limit_pct, as_of):
+def _secondary(
+        con: sqlite3.Connection,
+        ids: Sequence[str],
+        metric: str,
+        operator: str,
+        limit_pct: Any,
+        as_of: str,
+) -> dict[str, Any]:
     marks = ",".join("?" * len(ids))
     reports = _rows(con, "SELECT report_id, delivery_id, numerator, denominator, reported_on, "
                          "settles_on FROM secondary_reports.secondary_reports "
@@ -229,7 +247,13 @@ def _secondary(con, ids, metric, operator, limit_pct, as_of):
             "denominator": den}, [r["report_id"] for r in usable]
 
 
-def _primary(objective, spend, count, contribution, incentive):
+def _primary(
+        objective: str,
+        spend: float,
+        count: float | None,
+        contribution: Any,
+        incentive: Any,
+) -> tuple[str, float | None, str]:
     """The client's headline metric, or None where the evidence does not define it.
 
     Zero is not a stand-in for unknown: with no visible outcome count, net_value would
@@ -245,7 +269,7 @@ def _primary(objective, spend, count, contribution, incentive):
     return "net_value", round(count * (value - fee) - spend, 2), "USD"
 
 
-def contribution_terms(request, limits):
+def contribution_terms(request: dict[str, Any], limits: list[dict[str, Any]]) -> dict[str, Any]:
     """Signed contribution per qualifying unit, by ad, from wherever it is published."""
     terms = {}
     for limit in limits:
@@ -257,7 +281,11 @@ def contribution_terms(request, limits):
     return terms
 
 
-def candidates(con, request, as_of):
+def candidates(
+        con: sqlite3.Connection,
+        request: dict[str, Any],
+        as_of: str,
+) -> tuple[list[dict[str, Any]], list[dict[str, Any]], list[dict[str, Any]]]:
     """One candidate per (client ad, eligible placement) that delivered by the cutoff."""
     rows = scopes(con, request["case_id"])
     by_id = {s["scope_id"]: s for s in rows}
@@ -306,7 +334,7 @@ def candidates(con, request, as_of):
     return out, limits, rows
 
 
-def apply_reservation(request, cands):
+def apply_reservation(request: dict[str, Any], cands: list[dict[str, Any]]) -> list[dict[str, Any]]:
     """Project a full-budget reservation by the arithmetic the request states."""
     incentive = _f(request["incentive_cost_usd"], 0.0) or 0.0
     budget = _f(request["budget_usd"], 0.0) or 0.0
@@ -324,9 +352,9 @@ def apply_reservation(request, cands):
     return cands
 
 
-def selfcheck():
+def selfcheck() -> None:
     """Prove the visibility and restatement rules without touching the dataset."""
-    def row(did, rid, reported, settles, count):
+    def row(did: str, rid: str, reported: str, settles: str | None, count: float) -> dict[str, Any]:
         return {"delivery_id": did, "report_id": rid, "reported_on": reported,
                 "settles_on": settles, "count": count}
 

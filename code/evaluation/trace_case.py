@@ -6,6 +6,8 @@ actually produced, so the trace can never drift from the code it describes.
 
     py -3 code/evaluation/trace_case.py case_36 case_59
 """
+from typing import Any
+import sqlite3
 import csv
 import os
 import re
@@ -30,14 +32,14 @@ class Halt(Exception):
     pass
 
 
-def _f(v, d=None):
+def _f(v: Any, d: float | None = None) -> float | None:
     try:
         return float(v)
     except (TypeError, ValueError):
         return d
 
 
-def wrap(text, width=96, indent="    "):
+def wrap(text: str, width: int = 96, indent: str = '    ') -> str:
     out, line = [], ""
     for word in (text or "").split():
         if len(line) + len(word) + 1 > width:
@@ -50,7 +52,7 @@ def wrap(text, width=96, indent="    "):
     return "\n".join(out)
 
 
-def trace(con, request):
+def trace(con: sqlite3.Connection, request: dict[str, Any]) -> None:
     cid = request["case_id"]
     budget = _f(request["budget_usd"], 0.0)
     as_of = request["as_of"]
@@ -194,7 +196,12 @@ def trace(con, request):
     print("    identity check: $%g + $%g = $%g == budget $%g  OK" % (total, unallocated, total + unallocated, budget))
 
 
-def _reason(request, allocations, skipped, unallocated):
+def _reason(
+        request: dict[str, Any],
+        allocations: list[dict[str, Any]],
+        skipped: list[dict[str, Any]],
+        unallocated: float,
+) -> str:
     if not allocations:
         return next((c["skip_reason"] for c in skipped if c.get("skip_reason")),
                     "no eligible placement with delivery records by the cutoff")
@@ -204,7 +211,7 @@ def _reason(request, allocations, skipped, unallocated):
                 "spend caps in the approved placements")
 
 
-def main():
+def main() -> int:
     wanted = sys.argv[1:]
     with open(os.path.join(ROOT, "dataset", "marketing_requests.csv"), newline="", encoding="utf-8") as fh:
         requests = {r["case_id"]: r for r in csv.DictReader(fh)}

@@ -3,10 +3,12 @@
 Every tool is read-only and returns plain dicts, so the planner and the
 evaluator see exactly the same records.
 """
+from collections.abc import Sequence
+from typing import Any
 import os
 import sqlite3
 
-def _find_dataset():
+def _find_dataset() -> str:
     """Locate dataset/ whether this file sits in code/ or beside the inputs.
 
     The repository nests the modules under code/ with dataset/ alongside it; the
@@ -28,7 +30,7 @@ _DBS = ["case_scopes", "delivery_report", "outcome_reports", "secondary_reports"
         "ads", "ad_limits", "ab_tests", "video_segment_metrics"]
 
 
-def connect(dataset=DATASET):
+def connect(dataset: str = DATASET) -> sqlite3.Connection:
     con = sqlite3.connect(":memory:")
     for name in _DBS:
         con.execute("attach database ? as %s_db" % name, (os.path.join(dataset, name + ".sqlite"),))
@@ -36,11 +38,11 @@ def connect(dataset=DATASET):
     return con
 
 
-def _q(con, sql, params=()):
+def _q(con: sqlite3.Connection, sql: str, params: tuple[Any, ...] = ()) -> list[dict[str, Any]]:
     return [dict(r) for r in con.execute(sql, params)]
 
 
-def visible(reported_on, settles_on, as_of):
+def visible(reported_on: str | None, settles_on: str | None, as_of: str) -> bool:
     """A record counts as settled evidence only once reported and settled by the cutoff."""
     if not reported_on or reported_on > as_of:
         return False
@@ -49,7 +51,7 @@ def visible(reported_on, settles_on, as_of):
 
 # -- tools ------------------------------------------------------------------
 
-def get_campaign_brief(campaign_id, dataset=DATASET):
+def get_campaign_brief(campaign_id: str, dataset: str = DATASET) -> dict[str, Any] | None:
     """The client brief: goal, audience, qualifying outcome, budget, deadline."""
     ads = _BRIEF_INDEX.get(campaign_id)
     if ads is None:
@@ -62,7 +64,7 @@ def get_campaign_brief(campaign_id, dataset=DATASET):
 _BRIEF_INDEX = {}
 
 
-def build_brief_index(con, dataset=DATASET):
+def build_brief_index(con: sqlite3.Connection, dataset: str = DATASET) -> dict[str, Any]:
     """Map campaign_id -> brief filename by matching the campaign's brand."""
     names = [f[:-3] for f in os.listdir(os.path.join(dataset, "campaign_briefs")) if f.endswith(".md")]
     norm = {}
@@ -81,23 +83,23 @@ def build_brief_index(con, dataset=DATASET):
     return dict(_BRIEF_INDEX)
 
 
-def get_case_scopes(con, case_id):
+def get_case_scopes(con: sqlite3.Connection, case_id: str) -> list[dict[str, Any]]:
     """Markets, audiences and placements approved for this case, with spend limits."""
     return _q(con, "select * from case_scopes_db.case_scopes where case_id=? order by scope_id", (case_id,))
 
 
-def get_ads(con, campaign_id):
+def get_ads(con: sqlite3.Connection, campaign_id: str) -> list[dict[str, Any]]:
     """The client's own ad variants for this campaign."""
     return _q(con, "select * from ads_db.ads where campaign_id=? order by ad_id", (campaign_id,))
 
 
-def get_peer_ads(con, campaign_id):
+def get_peer_ads(con: sqlite3.Connection, campaign_id: str) -> list[dict[str, Any]]:
     """Peer/competitor creatives referenced alongside this campaign."""
     return _q(con, "select * from ads_db.ads where campaign_id=? and ad_source!='campaign' order by ad_id",
               (campaign_id,))
 
 
-def get_peer_deliveries(con, ad_id, as_of):
+def get_peer_deliveries(con: sqlite3.Connection, ad_id: str, as_of: str) -> list[dict[str, Any]]:
     """A peer ad's deliveries by the cutoff, wherever they ran.
 
     Peer placements sit outside every case scope, so they are looked up by ad rather
@@ -107,7 +109,7 @@ def get_peer_deliveries(con, ad_id, as_of):
                    "and delivery_date<=? order by delivery_id", (ad_id, as_of))
 
 
-def get_deliveries(con, scope_ids, as_of):
+def get_deliveries(con: sqlite3.Connection, scope_ids: Sequence[str], as_of: str) -> list[dict[str, Any]]:
     """Delivery records in the given scopes that had run by the cutoff."""
     if not scope_ids:
         return []
@@ -116,7 +118,7 @@ def get_deliveries(con, scope_ids, as_of):
                    "and delivery_date<=? order by delivery_id" % marks, tuple(scope_ids) + (as_of,))
 
 
-def get_outcome_reports(con, delivery_ids):
+def get_outcome_reports(con: sqlite3.Connection, delivery_ids: Sequence[str]) -> list[dict[str, Any]]:
     if not delivery_ids:
         return []
     marks = ",".join("?" * len(delivery_ids))
@@ -124,7 +126,7 @@ def get_outcome_reports(con, delivery_ids):
                    "order by report_id" % marks, tuple(delivery_ids))
 
 
-def get_secondary_reports(con, delivery_ids):
+def get_secondary_reports(con: sqlite3.Connection, delivery_ids: Sequence[str]) -> list[dict[str, Any]]:
     if not delivery_ids:
         return []
     marks = ",".join("?" * len(delivery_ids))
@@ -132,7 +134,7 @@ def get_secondary_reports(con, delivery_ids):
                    "order by report_id" % marks, tuple(delivery_ids))
 
 
-def get_ad_limits(con, scope_ids, as_of):
+def get_ad_limits(con: sqlite3.Connection, scope_ids: Sequence[str], as_of: str) -> list[dict[str, Any]]:
     """Ad-and-placement spend caps in force at the cutoff."""
     if not scope_ids:
         return []
@@ -141,7 +143,7 @@ def get_ad_limits(con, scope_ids, as_of):
                    "and reported_on<=? order by limit_id" % marks, tuple(scope_ids) + (as_of, as_of))
 
 
-def get_ab_tests(con, delivery_ids, as_of):
+def get_ab_tests(con: sqlite3.Connection, delivery_ids: Sequence[str], as_of: str) -> list[dict[str, Any]]:
     """Completed comparisons whose arms touch these deliveries and that had reported by the cutoff."""
     if not delivery_ids:
         return []
@@ -156,7 +158,11 @@ def get_ab_tests(con, delivery_ids, as_of):
                    "order by comparison_id, arm_id" % marks2, tuple(ids))
 
 
-def get_video_segments(con, delivery_ids, as_of):
+def get_video_segments(
+        con: sqlite3.Connection,
+        delivery_ids: Sequence[str],
+        as_of: str,
+) -> list[dict[str, Any]]:
     """Segment-level playback and CTA counts for video deliveries."""
     if not delivery_ids:
         return []
@@ -166,7 +172,7 @@ def get_video_segments(con, delivery_ids, as_of):
               tuple(delivery_ids) + (as_of,))
 
 
-def observed_timing(con, delivery_ids, metric):
+def observed_timing(con: sqlite3.Connection, delivery_ids: Sequence[str], metric: str) -> tuple[int, int]:
     """Measurement window and reporting lag this campaign actually shows, in days.
 
     Used to judge whether a proposed test could settle before a review date, instead of
