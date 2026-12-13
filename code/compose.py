@@ -238,6 +238,12 @@ def evidence_refs(request, candidates, allocations, skipped, comparisons_out, re
     for rec in recs:
         if rec.get("source_id"):
             refs.append({"source_id": rec["source_id"], "detail": "creative detail behind the %s recommendation" % rec["element"]})
+        # The peer benchmark is evidence the plan leans on, so it belongs here too, not
+        # only under the recommendation that quotes it.
+        for ref in rec.get("peer_evidence") or []:
+            refs.append({"source_id": ref,
+                         "detail": "peer benchmark on %s, outside this case's eligible scopes and not funded"
+                                   % request["success_event"]})
     out, seen = [], set()
     for r in refs:
         key = (r["source_id"], r["detail"])
