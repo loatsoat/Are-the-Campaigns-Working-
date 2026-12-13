@@ -183,3 +183,13 @@ produced an `output.csv` byte-identical to the submitted one (SHA-256
   needs `ffmpeg`, which was unavailable. The 32 still assets behind funded ads were each
   inspected once and captioned, and those captions are written descriptions rather than a
   computation, so a misread asset would ship as a false citation.
+- `partial_window` has no contract-stated threshold. The field guide says the value
+  "covers part of the measurement window" and names no fraction, no window length and no
+  field to measure one with, so the planner uses a proxy: a value is `partial_window`
+  when some report for the same placement was filed by the cutoff but had not settled,
+  and `confirmed` otherwise. That proxy can be wrong in both directions -- a value
+  genuinely covering part of a window with nothing in flight is called `confirmed` -- and
+  it never suppresses a value, since a `partial_window` entry still carries its number
+  and its limit check. Used in 1 of 500 cases (`case_189` / `ad_140` / `scope_415`). The
+  taxonomy audit behind this bullet is `taxonomy_audit.json`, which is generated and is
+  not part of this archive.
