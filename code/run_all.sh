@@ -160,7 +160,18 @@ if [ "$passing" != "$total" ]; then
 fi
 echo "PASS: evaluation (restored) ($passing/$total)"
 
-# j. the justification text itself: empty, generic or contradicting its own fields.
+# j. the module selfchecks, which until now only ran if someone executed the module by
+# hand. Assertions that never execute are not verification, they are documentation.
+for mod in compose intent test_feasibility evaluation/independent; do
+    run "selfcheck $mod" "$PY" "$mod.py"
+done
+for mod in evaluation/eval_efficiency evaluation/eval_independent; do
+    run "selfcheck $mod" "$PY" "$mod.py" --selfcheck
+done
+run "selfcheck agent" "$PY" test_agent.py
+echo "PASS: selfchecks (7 modules assert their own behaviour)"
+
+# k. the justification text itself: empty, generic or contradicting its own fields.
 # Reads output.csv only, so it is safe here, after the restore.
 run "justifications" "$PY" evaluation/eval_justifications.py
 just=$(grep -o '^[0-9]* rows, [0-9]* failed, [0-9]* distinct sentence shapes' "$LOG")

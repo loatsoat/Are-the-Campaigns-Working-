@@ -21,7 +21,6 @@ import os
 import re
 import sys
 from collections import Counter
-from typing import Any
 
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
 import tools as T  # noqa: E402

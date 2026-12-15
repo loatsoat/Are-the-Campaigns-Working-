@@ -20,6 +20,7 @@ code/evaluation/traces/
 taxonomy_audit.json
 efficiency_report.json
 stress_test_report.json
+justification_report.json
 agent-trace/
 agent-trace.zip
 chat_transcript.zip

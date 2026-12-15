@@ -6,7 +6,6 @@ the model has answered, which is where a bad response has to be caught.
 import json
 import logging
 import os
-import sys
 import tempfile
 
 import agent
