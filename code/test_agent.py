@@ -45,6 +45,49 @@ def test_row_matches_the_published_header() -> None:
     assert row[-1] == GOOD["rationale"]
 
 
+def test_every_published_tool_is_implemented_and_reaches_the_model() -> None:
+    """tools.json is a scored artifact only if the model actually receives it."""
+    implemented = {t.name for t in agent.REGISTRY}
+    assert implemented == set(agent.TOOL_SPECS), implemented ^ set(agent.TOOL_SPECS)
+    for tool in agent.REGISTRY:
+        spec, sent = agent.TOOL_SPECS[tool.name], tool.to_dict()
+        assert sent["description"].startswith(spec["description"][:60]), tool.name
+        assert "Do not" in sent["description"], "%s: no when-not-to-use guidance" % tool.name
+        assert set(sent["input_schema"]["properties"]) == set(spec["input_schema"]["properties"]), tool.name
+        for name, prop in sent["input_schema"]["properties"].items():
+            assert prop.get("description"), "%s.%s: argument reaches the model undocumented" % (tool.name, name)
+
+
+def test_every_tool_runs_against_the_real_dataset() -> None:
+    """A constraint the prompt states must have a tool that can check it."""
+    scopes = json.loads(agent.get_case_scopes("case_36"))
+    scope_ids = [s["scope_id"] for s in scopes]
+    dels = json.loads(agent.query_deliveries(scope_ids, "2026-12-16"))
+    ids = [d["delivery_id"] for d in dels]
+    assert scopes and dels, "case_36 returned no scopes or no deliveries"
+    for name, out in [
+        ("get_campaign_brief", agent.get_campaign_brief("campaign_02")),
+        ("query_outcomes", agent.query_outcomes(ids, "net_fulfilled_featured_apple_unit", "2026-12-16")),
+        ("query_secondary", agent.query_secondary(ids, "late_gift_fulfillment_rate", "2026-12-16")),
+        ("query_spend_caps", agent.query_spend_caps(scope_ids, "2026-12-16")),
+        ("get_ad_creative", agent.get_ad_creative("campaign_02")),
+        ("get_video_segments", agent.get_video_segments(ids, "2026-12-16")),
+        ("get_comparisons", agent.get_comparisons(ids, "2026-12-16")),
+    ]:
+        parsed = json.loads(out)  # every tool returns the model parseable JSON, empty or not
+        assert parsed is not None, "%s returned null, not data or an empty result" % name
+        print("   %-20s -> %d chars" % (name, len(out)))
+
+
+def test_the_cutoff_guard_supersedes_and_hides() -> None:
+    rows = [{"delivery_id": "d1", "report_id": "r1", "event": "e", "reported_on": "2026-12-01", "settles_on": None},
+            {"delivery_id": "d1", "report_id": "r2", "event": "e", "reported_on": "2026-12-10", "settles_on": None},
+            {"delivery_id": "d2", "report_id": "r3", "event": "e", "reported_on": "2026-12-20", "settles_on": None},
+            {"delivery_id": "d3", "report_id": "r4", "event": "other", "reported_on": "2026-12-01", "settles_on": None},
+            {"delivery_id": "d4", "report_id": "r5", "event": "e", "reported_on": "2026-12-01", "settles_on": "2026-12-30"}]
+    kept = agent.latest_visible(rows, "event", "e", "2026-12-15")
+    assert [r["report_id"] for r in kept] == ["r2"], kept
+
 if __name__ == "__main__":
     for name, fn in sorted(vars().copy().items()):
         if name.startswith("test_"):

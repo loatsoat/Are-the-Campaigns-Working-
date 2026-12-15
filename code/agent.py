@@ -29,48 +29,91 @@ STATUSES = {"funded", "partially_funded", "declined_cap", "declined_secondary", 
 
 _HERE = os.path.dirname(os.path.abspath(__file__))
 _CON = T.connect()
+# The brief lookup is index-backed and the index is built on demand, so a tool that
+# skipped this returned null for every campaign.
+T.build_brief_index(_CON)
+with open(os.path.join(_HERE, "prompts", "tools.json"), encoding="utf-8") as _fh:
+    TOOL_SPECS: dict[str, Any] = {t["name"]: t for t in json.load(_fh)}
 
 
-@beta_tool
-def case_scopes(case_id: str) -> str:
-    """Return every placement in scope for this request, with its eligibility flag and spend cap.
+def published(fn: Any) -> Any:
+    """Give a tool the description published in prompts/tools.json, then register it.
 
-    Call this first: an ineligible scope can never be funded, and the scope IDs it
-    returns are the input to the other tools. It does not contain performance figures.
-
-    Args:
-        case_id: The scored request ID, e.g. case_36.
+    The descriptions are a scored deliverable, so they live in one file and reach the
+    model from there. A name the file does not declare raises KeyError at import, which
+    is the point: the file and the code cannot drift apart silently.
     """
+    spec = TOOL_SPECS[fn.__name__]
+    args = "".join("        %s: %s\n" % (name, prop.get("description", ""))
+                   for name, prop in spec["input_schema"]["properties"].items())
+    fn.__doc__ = "%s\n\n    Args:\n%s" % (spec["description"], args)
+    return beta_tool(fn)
+
+
+@published
+def get_campaign_brief(campaign_id: str) -> str:
+    return json.dumps(T.get_campaign_brief(campaign_id))
+
+
+@published
+def get_case_scopes(case_id: str) -> str:
     return json.dumps(T.get_case_scopes(_CON, case_id))
 
 
-@beta_tool
-def deliveries(scope_ids: list[str], as_of: str) -> str:
-    """Return the ads that actually ran in these scopes on or before the cutoff.
-
-    Use it to find which variants have history in a placement and to get the delivery
-    IDs the outcome tool needs. Do not judge performance from it: impressions and
-    spend are not the client's objective.
-
-    Args:
-        scope_ids: Scope IDs from case_scopes.
-        as_of: Cutoff date, ISO 8601. Deliveries after it are not visible.
-    """
+@published
+def query_deliveries(scope_ids: list[str], as_of: str) -> str:
     return json.dumps(T.get_deliveries(_CON, scope_ids, as_of))
 
 
-@beta_tool
-def outcome_reports(delivery_ids: list[str]) -> str:
-    """Return the qualifying-outcome reports for these deliveries, with report dates.
+def latest_visible(rows: list[dict[str, Any]], field: str, wanted: str, as_of: str) -> list[dict[str, Any]]:
+    """Keep one report per delivery: the newest that was visible and settled at the cutoff.
 
-    Use it for the client's primary metric. A report counts as evidence only when it
-    was reported and settled by the case's as_of; the latest visible report per
-    delivery supersedes earlier ones. An absent report is not a zero.
-
-    Args:
-        delivery_ids: Delivery IDs from deliveries.
+    This is the point-in-time guard, kept in code rather than asked of the model, because
+    a later report superseding an earlier one is arithmetic, not judgement. Ties on
+    reported_on break by report_id, as the contract specifies.
     """
-    return json.dumps(T.get_outcome_reports(_CON, delivery_ids))
+    keep: dict[str, dict[str, Any]] = {}
+    for r in rows:
+        if r.get(field) != wanted or not T.visible(r.get("reported_on"), r.get("settles_on"), as_of):
+            continue
+        prior = keep.get(r["delivery_id"])
+        if prior is None or (r["reported_on"], r["report_id"]) > (prior["reported_on"], prior["report_id"]):
+            keep[r["delivery_id"]] = r
+    return [keep[k] for k in sorted(keep)]
+
+
+@published
+def query_outcomes(delivery_ids: list[str], event: str, as_of: str) -> str:
+    return json.dumps(latest_visible(T.get_outcome_reports(_CON, delivery_ids), "event", event, as_of))
+
+
+@published
+def query_secondary(delivery_ids: list[str], metric: str, as_of: str) -> str:
+    return json.dumps(latest_visible(T.get_secondary_reports(_CON, delivery_ids), "metric", metric, as_of))
+
+
+@published
+def query_spend_caps(scope_ids: list[str], as_of: str) -> str:
+    return json.dumps(T.get_ad_limits(_CON, scope_ids, as_of))
+
+
+@published
+def get_ad_creative(campaign_id: str) -> str:
+    return json.dumps(T.get_ads(_CON, campaign_id))
+
+
+@published
+def get_video_segments(delivery_ids: list[str], as_of: str) -> str:
+    return json.dumps(T.get_video_segments(_CON, delivery_ids, as_of))
+
+
+@published
+def get_comparisons(delivery_ids: list[str], as_of: str) -> str:
+    return json.dumps(T.get_ab_tests(_CON, delivery_ids, as_of))
+
+
+REGISTRY = [get_campaign_brief, get_case_scopes, query_deliveries, query_outcomes, query_secondary,
+            query_spend_caps, get_ad_creative, get_video_segments, get_comparisons]
 
 
 def validate(plan: Any) -> list[str]:
@@ -113,7 +156,7 @@ def run_case(request: dict[str, Any], client: anthropic.Anthropic) -> dict[str, 
     for attempt in range(SCHEMA_RETRIES):
         runner = client.beta.messages.tool_runner(
             model=MODEL, max_tokens=16000, system=system, messages=messages,
-            tools=[case_scopes, deliveries, outcome_reports], max_iterations=MAX_ITERATIONS,
+            tools=REGISTRY, max_iterations=MAX_ITERATIONS,
         )
         final = runner.until_done()
         text = "".join(b.text for b in final.content if b.type == "text").strip()
