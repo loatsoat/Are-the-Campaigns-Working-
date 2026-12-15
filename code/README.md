@@ -9,13 +9,14 @@ request to `output.csv`.
 Python 3.11 or later (developed and run on 3.13). Standard library only.
 
 ```sh
-pip install
+pip install -r requirements.txt
 ```
 
-Nothing to install: there are no third-party dependencies, no requirements file, no
-lockfile, and no environment variables. The `pip install` line above is a no-op kept
-only because setup instructions were asked for. No API keys or credentials are used or
-needed.
+The scored pipeline (`main.py` and the gates under `evaluation/`) needs nothing
+installed: it is stdlib-only and uses no API keys or credentials. The single
+dependency in `requirements.txt` is for `agent.py`, the model-driven slice, which
+calls the Anthropic API and reads its credential from `ANTHROPIC_API_KEY`. No
+credential is read, stored or logged anywhere else.
 
 Place the supplied kickoff inputs in a `dataset/` directory beside this README, so that
 `dataset/marketing_requests.csv` and the eight `dataset/*.sqlite` files resolve.
