@@ -31,6 +31,14 @@ _DBS = ["case_scopes", "delivery_report", "outcome_reports", "secondary_reports"
 
 
 def connect(dataset: str = DATASET) -> sqlite3.Connection:
+    missing = [n for n in _DBS if not os.path.isfile(os.path.join(dataset, n + ".sqlite"))]
+    if missing:
+        # sqlite's own message names a path nobody chose and does not say what to do,
+        # so say which directory was searched and what it was missing.
+        raise FileNotFoundError(
+            "No dataset at %s: %s not found there. Place the supplied dataset/ directory "
+            "beside this code, or pass connect(dataset=...) the path to it."
+            % (dataset, ", ".join(n + ".sqlite" for n in missing)))
     con = sqlite3.connect(":memory:")
     for name in _DBS:
         con.execute("attach database ? as %s_db" % name, (os.path.join(dataset, name + ".sqlite"),))

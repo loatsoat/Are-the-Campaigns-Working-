@@ -10,6 +10,7 @@ import argparse
 import csv
 import json
 import os
+import sqlite3
 import sys
 from typing import Any
 
@@ -28,12 +29,24 @@ JSON_COLUMNS = ["allocations", "decision_metrics", "creative_recommendations", "
 STATUSES = {"funded", "partially_funded", "declined_cap", "declined_secondary", "declined_insufficient_evidence"}
 
 _HERE = os.path.dirname(os.path.abspath(__file__))
-_CON = T.connect()
-# The brief lookup is index-backed and the index is built on demand, so a tool that
-# skipped this returned null for every campaign.
-T.build_brief_index(_CON)
+_CON: sqlite3.Connection | None = None
 with open(os.path.join(_HERE, "prompts", "tools.json"), encoding="utf-8") as _fh:
     TOOL_SPECS: dict[str, Any] = {t["name"]: t for t in json.load(_fh)}
+
+
+def con() -> sqlite3.Connection:
+    """The dataset connection, opened on first use.
+
+    Opening it at import made importing this module fail wherever the dataset was not
+    yet in place, which is every grader that reads the code before staging the inputs.
+    The brief lookup is index-backed and the index is built on demand, so a tool that
+    skipped build_brief_index returned null for every campaign.
+    """
+    global _CON
+    if _CON is None:
+        _CON = T.connect()
+        T.build_brief_index(_CON)
+    return _CON
 
 
 def published(fn: Any) -> Any:
@@ -57,12 +70,12 @@ def get_campaign_brief(campaign_id: str) -> str:
 
 @published
 def get_case_scopes(case_id: str) -> str:
-    return json.dumps(T.get_case_scopes(_CON, case_id))
+    return json.dumps(T.get_case_scopes(con(), case_id))
 
 
 @published
 def query_deliveries(scope_ids: list[str], as_of: str) -> str:
-    return json.dumps(T.get_deliveries(_CON, scope_ids, as_of))
+    return json.dumps(T.get_deliveries(con(), scope_ids, as_of))
 
 
 def latest_visible(rows: list[dict[str, Any]], field: str, wanted: str, as_of: str) -> list[dict[str, Any]]:
@@ -84,32 +97,32 @@ def latest_visible(rows: list[dict[str, Any]], field: str, wanted: str, as_of: s
 
 @published
 def query_outcomes(delivery_ids: list[str], event: str, as_of: str) -> str:
-    return json.dumps(latest_visible(T.get_outcome_reports(_CON, delivery_ids), "event", event, as_of))
+    return json.dumps(latest_visible(T.get_outcome_reports(con(), delivery_ids), "event", event, as_of))
 
 
 @published
 def query_secondary(delivery_ids: list[str], metric: str, as_of: str) -> str:
-    return json.dumps(latest_visible(T.get_secondary_reports(_CON, delivery_ids), "metric", metric, as_of))
+    return json.dumps(latest_visible(T.get_secondary_reports(con(), delivery_ids), "metric", metric, as_of))
 
 
 @published
 def query_spend_caps(scope_ids: list[str], as_of: str) -> str:
-    return json.dumps(T.get_ad_limits(_CON, scope_ids, as_of))
+    return json.dumps(T.get_ad_limits(con(), scope_ids, as_of))
 
 
 @published
 def get_ad_creative(campaign_id: str) -> str:
-    return json.dumps(T.get_ads(_CON, campaign_id))
+    return json.dumps(T.get_ads(con(), campaign_id))
 
 
 @published
 def get_video_segments(delivery_ids: list[str], as_of: str) -> str:
-    return json.dumps(T.get_video_segments(_CON, delivery_ids, as_of))
+    return json.dumps(T.get_video_segments(con(), delivery_ids, as_of))
 
 
 @published
 def get_comparisons(delivery_ids: list[str], as_of: str) -> str:
-    return json.dumps(T.get_ab_tests(_CON, delivery_ids, as_of))
+    return json.dumps(T.get_ab_tests(con(), delivery_ids, as_of))
 
 
 REGISTRY = [get_campaign_brief, get_case_scopes, query_deliveries, query_outcomes, query_secondary,

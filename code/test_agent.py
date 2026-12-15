@@ -4,9 +4,12 @@ No API key and no model call: the pieces under test are the ones that run after
 the model has answered, which is where a bad response has to be caught.
 """
 import json
+import os
 import sys
+import tempfile
 
 import agent
+import tools
 
 GOOD = {"allocations": [{"ad_variant_id": "ad_09", "scope_id": "scope_1", "amount_usd": 125.0, "status": "funded"}],
         "unallocated_budget_usd": 0.0, "decision_metrics": [], "creative_recommendations": [],
@@ -87,6 +90,17 @@ def test_the_cutoff_guard_supersedes_and_hides() -> None:
             {"delivery_id": "d4", "report_id": "r5", "event": "e", "reported_on": "2026-12-01", "settles_on": "2026-12-30"}]
     kept = agent.latest_visible(rows, "event", "e", "2026-12-15")
     assert [r["report_id"] for r in kept] == ["r2"], kept
+
+def test_a_missing_dataset_is_reported_not_raised_from_sqlite() -> None:
+    """Importing must not touch the disk, and a missing dataset must say so plainly."""
+    try:
+        tools.connect(dataset=os.path.join(tempfile.gettempdir(), "no-such-dataset-dir"))
+    except FileNotFoundError as exc:
+        assert "No dataset at" in str(exc) and "case_scopes.sqlite" in str(exc), str(exc)
+        assert "beside this code" in str(exc), "the message does not say what to do: %s" % exc
+    else:
+        raise AssertionError("a missing dataset was accepted")
+
 
 if __name__ == "__main__":
     for name, fn in sorted(vars().copy().items()):
