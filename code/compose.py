@@ -329,6 +329,20 @@ def rationale(
     if unallocated:
         held = next((c["skip_reason"] for c in skipped if c.get("skip_reason")), "spend caps in the approved placements")
         text += " $%g stays unallocated because %s." % (unallocated, held)
+
+    # Name what was considered and not funded, with the reason. Previously this appeared
+    # only when budget was left over, so a plan that spent the budget in full never said
+    # why the other candidates lost -- the decision was right and unauditable.
+    rejected = []
+    for c in skipped:
+        if not c.get("skip_reason"):
+            continue
+        where = (c.get("scope") or {}).get("region") or c.get("scope_id")
+        rejected.append("%s in %s (%s)" % (c["ad_variant_id"], where, c["skip_reason"]))
+    if rejected:
+        text += (" Not funded: %s." % "; ".join(rejected[:3])
+                 + (" %d further placements were considered and declined on the same checks."
+                    % (len(rejected) - 3) if len(rejected) > 3 else ""))
     return text
 
 

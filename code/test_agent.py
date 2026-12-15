@@ -12,22 +12,54 @@ import tempfile
 import agent
 import tools
 
-GOOD = {"allocations": [{"ad_variant_id": "ad_09", "scope_id": "scope_1", "amount_usd": 125.0, "status": "funded"}],
-        "unallocated_budget_usd": 0.0, "decision_metrics": [], "creative_recommendations": [],
-        "comparisons": [], "evidence_refs": [], "rationale": "Funded ad_09 on the settled report."}
+GOOD = {"allocations": [{"ad_variant_id": "ad_09", "scope": {"scope_id": "scope_1"}, "allocation_usd": 125.0}],
+        "unallocated_budget_usd": 0.0,
+        "decision_metrics": [{"ad_variant_id": "ad_09", "scope": {"scope_id": "scope_1"},
+                              "primary": {"name": "net_value", "value": 4819.36, "unit": "USD", "status": "confirmed"},
+                              "secondary": {"name": "late_rate", "value": 3.61, "unit": "percent",
+                                            "status": "confirmed", "operator": "<=", "limit": 6,
+                                            "meets_limit": True}}],
+        "creative_recommendations": [], "comparisons": [], "evidence_refs": [],
+        "rationale": "Funded $125 to ad_09 in scope_1 on the settled report: net_value $4819.36, late_rate 3.61% against a 6% limit."}
 
 
 def test_accepts_a_well_formed_plan() -> None:
     assert agent.validate(GOOD) == []
 
 
+def test_the_schema_file_and_the_validator_agree_on_the_shape() -> None:
+    """Both are written from dataset/output_json.md; neither may drift from it."""
+    with open(os.path.join(os.path.dirname(os.path.abspath(agent.__file__)),
+                           "prompts", "output_schema.json"), encoding="utf-8") as fh:
+        schema = json.load(fh)
+    alloc = schema["properties"]["allocations"]["items"]
+    assert set(alloc["required"]) == {"ad_variant_id", "scope", "allocation_usd"}, alloc["required"]
+    assert "status" not in alloc["properties"], "allocations must carry no status"
+    assert set(schema["$defs"]["metric_status"]["enum"]) == agent.METRIC_STATUSES
+    assert set(schema["required"]) == {"rationale", "unallocated_budget_usd", *agent.JSON_COLUMNS}
+
+
 def test_rejects_each_way_a_plan_can_be_wrong() -> None:
+    metric = GOOD["decision_metrics"][0]
     cases = {
-        "status": {**GOOD, "allocations": [{**GOOD["allocations"][0], "status": "approved"}]},
-        "amount_usd": {**GOOD, "allocations": [{**GOOD["allocations"][0], "amount_usd": "125"}]},
+        "allocation_usd": {**GOOD, "allocations": [{**GOOD["allocations"][0], "allocation_usd": "125"}]},
+        "scope": {**GOOD, "allocations": [{"ad_variant_id": "ad_09", "scope_id": "scope_1",
+                                           "allocation_usd": 125.0}]},
+        "contract does not have": {**GOOD, "allocations": [{**GOOD["allocations"][0], "status": "funded"}]},
         "rationale": {**GOOD, "rationale": "   "},
         "unallocated_budget_usd": {**GOOD, "unallocated_budget_usd": None},
         "evidence_refs": {**GOOD, "evidence_refs": {}},
+        "primary.status": {**GOOD, "decision_metrics": [{**metric,
+                           "primary": {**metric["primary"], "status": "settled"}}]},
+        "meets_limit": {**GOOD, "decision_metrics": [{**metric,
+                        "secondary": {**metric["secondary"], "meets_limit": "yes"}}]},
+        "varied": {**GOOD, "comparisons": [{"status": "proposed", "comparison_id": None,
+                   "arms": ["a", "b"], "varied": ["opening", "cta"], "held_fixed": [],
+                   "decision_rule": "switch if cheaper"}]},
+        "no finding": {**GOOD, "comparisons": [{"status": "analyzed", "comparison_id": "ab-test_01",
+                       "arms": ["arm_01", "arm_02"], "varied": ["video"], "held_fixed": []}]},
+        "claims funding": {**GOOD, "allocations": [],
+                           "rationale": "Funding follows the goal: $125 to ad_09 in scope_1 at the cutoff."},
     }
     for field, plan in cases.items():
         bad = agent.validate(plan)
@@ -44,8 +76,9 @@ def test_fallback_funds_nothing_and_says_why() -> None:
 def test_row_matches_the_published_header() -> None:
     row = agent.to_row("case_36", GOOD)
     assert len(row) == len(agent.HEADER)
-    assert row[0] == "case_36" and row[2] == "0.00"
-    assert json.loads(row[1])[0]["ad_variant_id"] == "ad_09"
+    assert row[0] == "case_36" and row[2] == "0", row[2]  # main.py writes a plain number
+    assert agent.money(12.5) == "12.50" and agent.money(125.0) == "125"
+    assert json.loads(row[1])[0]["allocation_usd"] == 125.0
     assert row[-1] == GOOD["rationale"]
 
 

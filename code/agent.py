@@ -12,6 +12,7 @@ import functools
 import json
 import logging
 import os
+import re
 import sqlite3
 import sys
 import time
@@ -29,7 +30,9 @@ SCHEMA_RETRIES = 3
 HEADER = ["case_id", "allocations_json", "unallocated_budget_usd", "decision_metrics_json",
           "creative_recommendations_json", "comparisons_json", "evidence_refs_json", "rationale"]
 JSON_COLUMNS = ["allocations", "decision_metrics", "creative_recommendations", "comparisons", "evidence_refs"]
-STATUSES = {"funded", "partially_funded", "declined_cap", "declined_secondary", "declined_insufficient_evidence"}
+# dataset/output_json.md is the contract: allocations carry no status, the amount is
+# allocation_usd and the scope is nested. Metric status has five values, not three.
+METRIC_STATUSES = {"confirmed", "pending", "unavailable", "partial_window", "projected"}
 REQUIRED_FIELDS = ["case_id", "campaign_id", "as_of", "decision_deadline", "budget_usd",
                    "success_event", "secondary_metric", "secondary_operator"]
 BACKOFF_SECONDS = 2.0
@@ -174,10 +177,47 @@ def validate(plan: Any) -> list[str]:
         if not isinstance(a, dict):
             bad.append("allocations[%d] is not an object" % i)
             continue
-        if a.get("status") not in STATUSES:
-            bad.append("allocations[%d].status %r is not one of %s" % (i, a.get("status"), sorted(STATUSES)))
-        if not isinstance(a.get("amount_usd"), (int, float)):
-            bad.append("allocations[%d].amount_usd must be a number" % i)
+        if not isinstance(a.get("allocation_usd"), (int, float)) or (a.get("allocation_usd") or 0) <= 0:
+            bad.append("allocations[%d].allocation_usd must be a positive number" % i)
+        if not isinstance(a.get("scope"), dict) or not (a["scope"] or {}).get("scope_id"):
+            bad.append("allocations[%d].scope must be an object with a scope_id" % i)
+        if not a.get("ad_variant_id"):
+            bad.append("allocations[%d].ad_variant_id is missing" % i)
+        if "status" in a or "amount_usd" in a:
+            bad.append("allocations[%d] uses a field the contract does not have: %s"
+                       % (i, ", ".join(sorted({"status", "amount_usd"} & set(a)))))
+
+    for i, m in enumerate(plan.get("decision_metrics") or []):
+        for side in ("primary", "secondary"):
+            block = (m or {}).get(side) or {}
+            if block.get("status") not in METRIC_STATUSES:
+                bad.append("decision_metrics[%d].%s.status %r is not one of %s"
+                           % (i, side, block.get("status"), sorted(METRIC_STATUSES)))
+        sec = (m or {}).get("secondary") or {}
+        if sec.get("meets_limit") not in (True, False, None):
+            bad.append("decision_metrics[%d].secondary.meets_limit must be true, false or null" % i)
+
+    for i, c in enumerate(plan.get("comparisons") or []):
+        if (c or {}).get("status") not in ("analyzed", "proposed"):
+            bad.append("comparisons[%d].status %r is not analyzed or proposed" % (i, (c or {}).get("status")))
+        elif c["status"] == "analyzed" and not c.get("finding"):
+            bad.append("comparisons[%d] is analyzed with no finding" % i)
+        elif c["status"] == "proposed" and not c.get("decision_rule"):
+            bad.append("comparisons[%d] is proposed with no decision_rule" % i)
+        if len(c.get("varied") or []) != 1:
+            bad.append("comparisons[%d].varied must name exactly one difference, got %d"
+                       % (i, len(c.get("varied") or [])))
+
+    # Fire only on an affirmative claim of funding with nothing to back it. Requiring a
+    # negation instead failed the fallback plan, whose rationale is honest but phrased
+    # differently -- the check must catch the contradiction, not police the wording.
+    funded = sum(a["allocation_usd"] for a in plan.get("allocations") or []
+                 if isinstance(a, dict) and isinstance(a.get("allocation_usd"), (int, float)))
+    text = plan.get("rationale") or ""
+    claims = re.search(r"\$[\d,]+(?:\.\d+)?\s+to\s|\bfunded\b|\bfunding\b|\ballocat", text, re.I)
+    denies = re.search(r"\bno\b|nothing|unallocated|declin|not |cannot|could not|unable|stays", text, re.I)
+    if not funded and claims and not denies:
+        bad.append("rationale claims funding, but allocations is empty")
     return bad
 
 
@@ -262,9 +302,14 @@ def run_case(request: dict[str, Any], client: anthropic.Anthropic) -> dict[str, 
     return unallocated_plan(budget, "No schema-valid plan after %d attempts; nothing funded." % SCHEMA_RETRIES)
 
 
+def money(value: float) -> str:
+    """Format a dollar amount the way main.py writes it: no trailing .0 on a whole number."""
+    return "%d" % round(value) if float(value) == int(value) else "%.2f" % value
+
+
 def to_row(case_id: str, plan: dict[str, Any]) -> list[str]:
     """Serialise a plan into the eight output.csv columns."""
-    return ([case_id] + [json.dumps(plan["allocations"])] + ["%.2f" % plan["unallocated_budget_usd"]]
+    return ([case_id] + [json.dumps(plan["allocations"])] + [money(plan["unallocated_budget_usd"])]
             + [json.dumps(plan[k]) for k in JSON_COLUMNS[1:]] + [plan["rationale"]])
 
 

@@ -160,6 +160,12 @@ if [ "$passing" != "$total" ]; then
 fi
 echo "PASS: evaluation (restored) ($passing/$total)"
 
+# j. the justification text itself: empty, generic or contradicting its own fields.
+# Reads output.csv only, so it is safe here, after the restore.
+run "justifications" "$PY" evaluation/eval_justifications.py
+just=$(grep -o '^[0-9]* rows, [0-9]* failed, [0-9]* distinct sentence shapes' "$LOG")
+echo "PASS: justifications (${just:-checked})"
+
 ELAPSED=$(( $(date +%s) - START ))
 echo "ALL PASS in ${ELAPSED}s"
 [ "$ELAPSED" -le 60 ] || echo "NOTE: that is over the 60s budget"
