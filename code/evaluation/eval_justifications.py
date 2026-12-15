@@ -63,11 +63,16 @@ def check_row(row: dict[str, str]) -> list[str]:
         bad.append("generic: names no amount or rate")
 
     # The prose must not disagree with the columns beside it.
-    claims = re.search(r"\$[\d,]+(?:\.\d+)?\s+to\s|\bfunded\b|funding follows|\ballocat", text, re.I)
+    # A named amount going to a named variant is the claim that matters. A general word
+    # like "funding" can be denied later in the sentence; "$150 to ad_71" cannot, and
+    # matching the loose form let a row claiming a payment pass because it also said
+    # "Not funded" about a different placement.
+    pays = re.search(r"\$[\d,]+(?:\.\d+)?\s+to\s+\S+", text, re.I)
+    claims = pays or re.search(r"\bfunded\b|funding follows|\ballocat", text, re.I)
     denies = re.search(r"\bno\b|nothing|unallocated|declin|not |cannot|unable|stays", text, re.I)
     if funded and not claims:
         bad.append("contradicts: %d placements funded, the text never says so" % len(funded))
-    if not funded and claims and not denies:
+    if not funded and (pays or (claims and not denies)):
         bad.append("contradicts: nothing funded, the text reads as if something was")
     spent = sum(a.get("allocation_usd") or 0 for a in allocations)
     if not funded and spent == 0 and unallocated == 0:
@@ -91,7 +96,59 @@ def check_row(row: dict[str, str]) -> list[str]:
     return bad
 
 
+def selfcheck() -> None:
+    """Every check must fire on a row broken for exactly that reason.
+
+    A checker that has only seen passing input proves nothing, and after the generator
+    was fixed this one passes all 500 rows. So it corrupts a good row five ways and
+    asserts each failure is reported, and for the right reason.
+    """
+    good = {
+        "case_id": "case_60",
+        "allocations_json": json.dumps([{"ad_variant_id": "ad_71", "scope": {"scope_id": "scope_343"},
+                                         "allocation_usd": 150}]),
+        "unallocated_budget_usd": "0",
+        "decision_metrics_json": json.dumps([
+            {"ad_variant_id": "ad_71", "scope": {"scope_id": "scope_343"},
+             "primary": {"name": "cost_per_outcome", "value": 9.34, "unit": "USD", "status": "confirmed"},
+             "secondary": {"name": "invalid_rate", "value": 8.0, "unit": "percent", "status": "confirmed",
+                           "operator": "<=", "limit": 10.0, "meets_limit": True}},
+            {"ad_variant_id": "ad_72", "scope": {"scope_id": "scope_342"},
+             "primary": {"name": "cost_per_outcome", "value": 9.9, "unit": "USD", "status": "confirmed"},
+             "secondary": {"name": "invalid_rate", "value": 11.0, "unit": "percent", "status": "confirmed",
+                           "operator": "<=", "limit": 10.0, "meets_limit": False}}]),
+        "rationale": ("Funding follows the brief's stated goal: $150 to ad_71 in Nashik "
+                      "(cost_per_outcome $9.34, invalid_rate 8%). Not funded: ad_72 in Parbhani "
+                      "(invalid_rate is 11.00%, outside the <= 10.0% limit)."),
+    }
+    assert check_row(good) == [], check_row(good)
+
+    def broken(expect: str, **changes: str) -> None:
+        bad = check_row({**good, **changes})
+        assert any(expect in b for b in bad), "%s: expected %r, got %r" % (changes, expect, bad)
+
+    broken("empty", rationale="Funded.")
+    broken("names no record id", rationale="A placement was funded for $150 at the cutoff, "
+                                           "and another was declined on its rate limit.")
+    broken("names no amount", rationale="Funding follows the goal: ad_71 in Nashik was funded, "
+                                        "and ad_72 was declined on its limit.")
+    # the 38-row defect itself: the losing placement goes unmentioned
+    broken("never stated", rationale=("Funding follows the brief's stated goal: $150 to ad_71 in "
+                                      "Nashik (cost_per_outcome $9.34, invalid_rate 8%)."))
+    # the decision and the prose disagree
+    # a named payment with nothing allocated, even alongside an honest "Not funded" clause
+    broken("the text reads as if something was", allocations_json="[]", unallocated_budget_usd="150")
+    broken("the text reads as if something was", allocations_json="[]", unallocated_budget_usd="150",
+           rationale="Funding follows the goal: $150 to ad_71 in Nashik (invalid_rate 8%).")
+    broken("the text never says so", rationale=("Evidence for case_60 was reviewed against the "
+                                                "invalid_rate limit for ad_71 and ad_72 at $150."))
+    assert skeleton("$150 to ad_71 in Nashik on 2026-05-23") == skeleton("$75 to ad_99 in Boston on 2026-01-02"), \
+        "the same sentence with different specifics must reduce to one shape"
+    print("selfcheck: all %d justification checks fire when violated" % 7)
+
+
 def main() -> int:
+    selfcheck()
     path = os.path.join(T.ROOT, "output.csv")
     with open(path, encoding="utf-8", newline="") as fh:
         rows = list(csv.DictReader(fh))
