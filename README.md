@@ -86,6 +86,13 @@ gap.
 - The three-arm comparison path has no real-data coverage: nothing in the 500 requests
   reaches it. `compose.selfcheck()` exercises both directions of the mismatch.
 
+## The framing file
+
+[RUBRIC.md](RUBRIC.md) holds the scoring weights, the brief's sentences that
+constrain how to build, the architecture bucket and the three temptations that score
+nothing. It did not exist until after the challenge closed, which is the single
+decision behind the result above.
+
 ## What the next edition gets instead
 
 Framing first, in the first hour, before any code:
