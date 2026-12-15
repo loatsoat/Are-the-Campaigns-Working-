@@ -4,6 +4,7 @@ No API key and no model call: the pieces under test are the ones that run after
 the model has answered, which is where a bad response has to be caught.
 """
 import json
+import logging
 import os
 import sys
 import tempfile
@@ -101,6 +102,40 @@ def test_a_missing_dataset_is_reported_not_raised_from_sqlite() -> None:
     else:
         raise AssertionError("a missing dataset was accepted")
 
+
+def test_a_malformed_request_is_caught_before_any_model_call() -> None:
+    good = {"case_id": "c", "campaign_id": "c2", "as_of": "2026-12-16", "decision_deadline": "2026-12-19",
+            "budget_usd": "125", "success_event": "e", "secondary_metric": "m", "secondary_operator": "<="}
+    assert agent.validate_request(good) == []
+    for field, value, expect in [("budget_usd", "0", "positive"), ("budget_usd", "abc", "not a number"),
+                                 ("as_of", "16/12/2026", "not an ISO date"), ("success_event", "", "missing"),
+                                 ("campaign_id", "   ", "missing")]:
+        bad = agent.validate_request({**good, field: value})
+        assert bad and any(expect in b for b in bad), "%s=%r: %s" % (field, value, bad)
+    # and the whole point: it runs without a client, so a bad row costs nothing
+    plan = agent.run_case({**good, "budget_usd": "abc"}, client=None)
+    assert agent.validate(plan) == [] and plan["allocations"] == []
+    assert "could not be planned" in plan["rationale"]
+
+
+def test_a_failing_tool_returns_an_error_to_the_model_instead_of_ending_the_run() -> None:
+    before = len(agent.CALLS)
+    logging.disable(logging.CRITICAL)  # the expected traceback is noise in the test output
+    try:
+        out = json.loads(agent.get_case_scopes())  # type: ignore[call-arg]  a missing argument
+    finally:
+        logging.disable(logging.NOTSET)
+    assert isinstance(out, dict) and "error" in out, out
+    assert agent.CALLS[-1]["tool"] == "get_case_scopes" and agent.CALLS[-1]["error"]
+    assert len(agent.CALLS) == before + 1, "the failed call was not logged"
+
+
+def test_logging_the_calls_did_not_break_the_schemas_sent_to_the_model() -> None:
+    """functools.wraps must keep the signature beta_tool derives the schema from."""
+    for tool in agent.REGISTRY:
+        sent = tool.to_dict()
+        assert sent["name"] in agent.TOOL_SPECS, sent["name"]
+        assert sent["input_schema"]["properties"], "%s lost its arguments to the wrapper" % sent["name"]
 
 if __name__ == "__main__":
     for name, fn in sorted(vars().copy().items()):

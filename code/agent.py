@@ -8,10 +8,13 @@ from __future__ import annotations
 
 import argparse
 import csv
+import functools
 import json
+import logging
 import os
 import sqlite3
 import sys
+import time
 from typing import Any
 
 import anthropic
@@ -27,6 +30,13 @@ HEADER = ["case_id", "allocations_json", "unallocated_budget_usd", "decision_met
           "creative_recommendations_json", "comparisons_json", "evidence_refs_json", "rationale"]
 JSON_COLUMNS = ["allocations", "decision_metrics", "creative_recommendations", "comparisons", "evidence_refs"]
 STATUSES = {"funded", "partially_funded", "declined_cap", "declined_secondary", "declined_insufficient_evidence"}
+REQUIRED_FIELDS = ["case_id", "campaign_id", "as_of", "decision_deadline", "budget_usd",
+                   "success_event", "secondary_metric", "secondary_operator"]
+BACKOFF_SECONDS = 2.0
+
+LOG = logging.getLogger("agent")
+CALLS: list[dict[str, Any]] = []
+USAGE: dict[str, int] = {"model_calls": 0, "input_tokens": 0, "output_tokens": 0}
 
 _HERE = os.path.dirname(os.path.abspath(__file__))
 _CON: sqlite3.Connection | None = None
@@ -59,8 +69,27 @@ def published(fn: Any) -> Any:
     spec = TOOL_SPECS[fn.__name__]
     args = "".join("        %s: %s\n" % (name, prop.get("description", ""))
                    for name, prop in spec["input_schema"]["properties"].items())
-    fn.__doc__ = "%s\n\n    Args:\n%s" % (spec["description"], args)
-    return beta_tool(fn)
+
+    @functools.wraps(fn)
+    def logged(*args: Any, **kwargs: Any) -> str:
+        started = time.monotonic()
+        named = dict(zip(spec["input_schema"]["properties"], args), **kwargs)
+        try:
+            out = fn(*args, **kwargs)
+            rows = len(json.loads(out) or [])
+            error = None
+        except Exception as exc:  # a failed tool must not end the run: tell the model instead
+            LOG.exception("tool %s failed", fn.__name__)
+            out, rows, error = json.dumps({"error": "%s: %s" % (type(exc).__name__, exc)}), 0, str(exc)
+        CALLS.append({"tool": fn.__name__, "args": named, "rows": rows, "error": error,
+                      "seconds": round(time.monotonic() - started, 3)})
+        LOG.info("tool %s(%s) -> %d rows%s", fn.__name__,
+                 ", ".join("%s=%r" % kv for kv in named.items()), rows,
+                 "" if error is None else " [ERROR %s]" % error)
+        return out
+
+    logged.__doc__ = "%s\n\n    Args:\n%s" % (spec["description"], args)
+    return beta_tool(logged)
 
 
 @published
@@ -152,6 +181,27 @@ def validate(plan: Any) -> list[str]:
     return bad
 
 
+def validate_request(request: dict[str, Any]) -> list[str]:
+    """Return the reasons this request cannot be planned; empty means it is usable.
+
+    The CSV is supplied input, so a malformed row is not impossible: without this the
+    first missing field surfaced as a bare KeyError after the model had already been
+    paid for, which is the expensive place to discover it.
+    """
+    bad = [f for f in REQUIRED_FIELDS if not str(request.get(f, "")).strip()]
+    bad = ["%s is missing or empty" % f for f in bad]
+    try:
+        if float(request["budget_usd"]) <= 0:
+            bad.append("budget_usd must be positive, got %r" % request["budget_usd"])
+    except (KeyError, TypeError, ValueError):
+        bad.append("budget_usd is not a number: %r" % request.get("budget_usd"))
+    for field in ("as_of", "decision_deadline"):
+        value = str(request.get(field, ""))
+        if value and not (len(value) == 10 and value[4] == value[7] == "-"):
+            bad.append("%s is not an ISO date: %r" % (field, value))
+    return bad
+
+
 def unallocated_plan(budget: float, why: str) -> dict[str, Any]:
     """The fallback a failed run falls back to: nothing funded, and the reason said."""
     return {"allocations": [], "unallocated_budget_usd": budget, "decision_metrics": [],
@@ -160,6 +210,11 @@ def unallocated_plan(budget: float, why: str) -> dict[str, Any]:
 
 def run_case(request: dict[str, Any], client: anthropic.Anthropic) -> dict[str, Any]:
     """Drive the agent for one request and return a validated plan."""
+    unusable = validate_request(request)
+    if unusable:
+        LOG.error("request %s rejected before any model call: %s", request.get("case_id"), "; ".join(unusable))
+        return unallocated_plan(0.0, "Request could not be planned: %s." % "; ".join(unusable))
+
     system = open(os.path.join(_HERE, "prompts", "system.md"), encoding="utf-8").read()
     schema = open(os.path.join(_HERE, "prompts", "output_schema.json"), encoding="utf-8").read()
     budget = float(request["budget_usd"])
@@ -171,7 +226,19 @@ def run_case(request: dict[str, Any], client: anthropic.Anthropic) -> dict[str, 
             model=MODEL, max_tokens=16000, system=system, messages=messages,
             tools=REGISTRY, max_iterations=MAX_ITERATIONS,
         )
-        final = runner.until_done()
+        iterations, final = 0, None
+        for message in runner:  # iterate rather than until_done() so the cap is observable
+            iterations += 1
+            final = message
+            USAGE["input_tokens"] += message.usage.input_tokens
+            USAGE["output_tokens"] += message.usage.output_tokens
+            USAGE["model_calls"] += 1
+        if final is None:
+            LOG.error("the runner produced no message at all")
+            break
+        if iterations >= MAX_ITERATIONS:
+            LOG.warning("stopped at the %d-iteration cap; the plan below may be truncated", MAX_ITERATIONS)
+        LOG.info("attempt %d: %d model calls, stop_reason=%s", attempt + 1, iterations, final.stop_reason)
         text = "".join(b.text for b in final.content if b.type == "text").strip()
         if text.startswith("```"):
             text = text.split("\n", 1)[1].rsplit("```", 1)[0]
@@ -186,7 +253,11 @@ def run_case(request: dict[str, Any], client: anthropic.Anthropic) -> dict[str, 
         messages = messages + [{"role": "assistant", "content": text},
                                {"role": "user", "content": "That output was rejected:\n- %s\nReturn only the "
                                                            "corrected JSON object." % "\n- ".join(bad)}]
-        print("attempt %d rejected: %s" % (attempt + 1, "; ".join(bad)), file=sys.stderr)
+        LOG.warning("attempt %d rejected: %s", attempt + 1, "; ".join(bad))
+        if attempt + 1 < SCHEMA_RETRIES:
+            pause = BACKOFF_SECONDS * (2 ** attempt)
+            LOG.info("waiting %.1fs before retry %d", pause, attempt + 2)
+            time.sleep(pause)
 
     return unallocated_plan(budget, "No schema-valid plan after %d attempts; nothing funded." % SCHEMA_RETRIES)
 
@@ -202,7 +273,11 @@ def main() -> None:
     ap.add_argument("--case", required=True, help="case_id to run, e.g. case_36")
     ap.add_argument("--requests", default=os.path.join(T.DATASET, "marketing_requests.csv"))
     ap.add_argument("--out", default="output.csv")
+    ap.add_argument("--run-log", default=None, help="write the tool calls and token usage here as JSON")
+    ap.add_argument("--quiet", action="store_true", help="log warnings and errors only")
     args = ap.parse_args()
+    logging.basicConfig(level=logging.WARNING if args.quiet else logging.INFO,
+                        format="%(levelname)-8s %(message)s", stream=sys.stderr)
 
     with open(args.requests, encoding="utf-8", newline="") as fh:
         requests = [r for r in csv.DictReader(fh) if r["case_id"] == args.case]
@@ -215,6 +290,19 @@ def main() -> None:
         w.writerow(HEADER)
         w.writerow(to_row(args.case, plan))
     print("wrote %s: 1 row, %d funded" % (args.out, len(plan["allocations"])))
+
+    # The brief requires a report of model calls and token counts, so the run counts them
+    # as it goes rather than being reconstructed afterwards.
+    report = {"case_id": args.case, "model": MODEL, "usage": USAGE, "tool_calls": CALLS,
+              "tools_called": sorted({c["tool"] for c in CALLS}),
+              "tool_errors": [c for c in CALLS if c["error"]]}
+    print("%d model calls, %d input + %d output tokens, %d tool calls (%d failed)"
+          % (USAGE["model_calls"], USAGE["input_tokens"], USAGE["output_tokens"],
+             len(CALLS), len(report["tool_errors"])))
+    if args.run_log:
+        with open(args.run_log, "w", encoding="utf-8", newline="\n") as fh:
+            json.dump(report, fh, indent=2)
+        print("run log: %s" % args.run_log)
 
 
 if __name__ == "__main__":
